@@ -22,6 +22,16 @@ jobs:
           xcodebuild -version
           xcodebuild -project "$PROJECT" -list || true
 
+      - name: Resolve project (xcodegen if project.yml)
+        run: |
+          if [ -f project.yml ]; then
+            brew install xcodegen
+            xcodegen generate
+          fi
+          echo "--- project exists:"; ls -d "$PROJECT" || { echo 'NO PROJECT'; exit 1; }
+          echo "--- simulators installed:"
+          xcrun simctl list devices available | head -20
+
       - name: Pick simulator (id from showdestinations)
         id: sim
         run: |
@@ -39,12 +49,6 @@ jobs:
           echo "name=$DEVNAME" >> "$GITHUB_OUTPUT"
           echo "chosen id=[$DEVID] name=[$DEVNAME]"
 
-      - name: Resolve project (xcodegen if project.yml)
-        run: |
-          if [ -f project.yml ]; then
-            brew install xcodegen
-            xcodegen generate
-          fi
 
       - name: Build & test
         run: |
