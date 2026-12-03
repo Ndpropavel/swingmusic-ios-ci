@@ -22,20 +22,22 @@ jobs:
           xcodebuild -version
           xcodebuild -project "$PROJECT" -list || true
 
-      - name: Pick simulator (from xcodebuild -showdestinations)
+      - name: Pick simulator (id from showdestinations)
         id: sim
         run: |
           set -e
-          # ask xcodebuild which destinations actually exist for this scheme
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations > /tmp/dest.txt 2>&1 || true
-          cat /tmp/dest.txt | head -40
-          DEV=$(grep -oE 'name:[^,}]+' /tmp/dest.txt | sed 's/name: *//' | grep -E '^iPhone' | head -1 | xargs)
-          if [ -z "$DEV" ]; then
-            echo "no iPhone simulator found, falling back to 'iPhone 17'"
-            DEV="iPhone 17"
+          # "platform:iOS Simulator, arch:arm64, id:<UUID>, OS:26.2, name:iPhone 16e"
+          LINE=$(grep 'platform:iOS Simulator' /tmp/dest.txt | grep -v placeholder | grep -v 'Any iOS' | grep 'name:iPhone' | head -1)
+          if [ -z "$LINE" ]; then
+            LINE=$(grep 'platform:iOS Simulator' /tmp/dest.txt | grep -v placeholder | grep -v 'Any iOS' | head -1)
           fi
-          echo "device=$DEV" >> "$GITHUB_OUTPUT"
-          echo "chosen: [$DEV]"
+          echo "picked: $LINE"
+          DEVID=$(echo "$LINE" | grep -oE 'id:[0-9A-Fa-f-]+' | cut -d: -f2)
+          DEVNAME=$(echo "$LINE" | grep -oE 'name:[^,}]+' | cut -d: -f2- | xargs)
+          echo "id=$DEVID" >> "$GITHUB_OUTPUT"
+          echo "name=$DEVNAME" >> "$GITHUB_OUTPUT"
+          echo "chosen id=[$DEVID] name=[$DEVNAME]"
 
       - name: Resolve project (xcodegen if project.yml)
         run: |
@@ -47,11 +49,11 @@ jobs:
       - name: Build & test
         run: |
           set -o pipefail
-          DEST="platform=iOS Simulator,name=${{ steps.sim.outputs.device }}"
+          DEST="id=${{ steps.sim.outputs.id }}"
           echo "destination: $DEST"
           xcodebuild build-for-testing test-without-building \
             -project "$PROJECT" -scheme "$SCHEME" \
             -destination "$DEST" \
-            -destination-timeout 180 \
+            -destination-timeout 240 \
             CODE_SIGNING_ALLOWED=NO \
             -resultBundlePath TestResults.xcresult 2>&1 | tail -200
