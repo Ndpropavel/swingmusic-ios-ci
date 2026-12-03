@@ -50,17 +50,13 @@ jobs:
           echo "chosen id=[$DEVID] name=[$DEVNAME]"
 
 
-      - name: Work around actool .icon bug on Xcode 26.6
+      - name: Disable Icon Composer bundle (actool 26.6 crashes on it)
         run: |
-          if [ -d SwingMusic/AppIcon.icon ]; then
-            mv SwingMusic/AppIcon.icon SwingMusic/AppIcon.icon.disabled
-            DIR=SwingMusic/Assets.xcassets/AppIcon.appiconset
-            mkdir -p "$DIR"
-            SRC=$(find SwingMusic/AppIcon.icon.disabled -name '*.png' | head -1)
-            if [ -n "$SRC" ]; then cp "$SRC" "$DIR/icon-1024.png"; fi
-            python3 scripts/make_icon.py "$DIR"
-            echo "icon workaround applied"
-          fi
+          # The .icon bundle is listed by reference in the pbxproj, so deleting the
+          # folder is enough: actool then only compiles Assets.xcassets.
+          rm -rf SwingMusic/AppIcon.icon || true
+          python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
+          echo done
 
       - name: Build & test
         run: |
