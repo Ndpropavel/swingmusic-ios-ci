@@ -50,13 +50,14 @@ jobs:
           echo "chosen id=[$DEVID] name=[$DEVNAME]"
 
 
-      - name: Disable Icon Composer bundle (actool 26.6 crashes on it)
+      - name: Strip Icon Composer bundle (actool 26.6 crashes on it)
         run: |
-          # The .icon bundle is listed by reference in the pbxproj, so deleting the
-          # folder is enough: actool then only compiles Assets.xcassets.
+          # actool in Xcode 26.6 dies on the .icon bundle, and the pbxproj keeps
+          # referring to it by name, so deleting the folder alone is not enough.
+          python3 scripts/strip_icon.py SwingMusicApp.xcodeproj/project.pbxproj
           rm -rf SwingMusic/AppIcon.icon || true
           python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
-          echo done
+          echo "remaining references:"; grep -c 'AppIcon.icon' SwingMusicApp.xcodeproj/project.pbxproj || echo 0
 
       - name: Build & test
         run: |
