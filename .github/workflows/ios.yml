@@ -1,0 +1,56 @@
+name: iOS build & tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-test:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode and available SDKs
+        run: |
+          xcodebuild -version
+          xcrun simctl list devicetypes | grep -i iphone | head -5
+
+      - name: Pick newest available iOS simulator
+        id: sim
+        run: |
+          DEV=$(xcrun simctl list devices available | grep -Eo 'iPhone [0-9]+[^(]*\(([0-9.]+)\)' | head -1 | sed -E 's/ \(([0-9.]+)\)$//')
+          echo "device=$DEV" >> "$GITHUB_OUTPUT"
+          echo "chosen: $DEV"
+
+      - name: Resolve project
+        run: |
+          if [ -f project.yml ]; then
+            brew install xcodegen || true
+            xcodegen generate
+          fi
+
+      - name: Build & test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project SwingMusicApp.xcodeproj \
+            -scheme SwingMusicApp \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }}" \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify || xcodebuild test \
+            -project SwingMusicApp.xcodeproj \
+            -scheme SwingMusicApp \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }}" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults.xcresult
+          if-no-files-found: ignore
