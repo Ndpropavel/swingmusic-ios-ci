@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  SCHEME: SwingMusicApp
+  PROJECT: SwingMusicApp.xcodeproj
+
 jobs:
   build-test:
     runs-on: macos-latest
@@ -13,44 +17,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show Xcode and available SDKs
+      - name: Xcode and SDKs
         run: |
           xcodebuild -version
-          xcrun simctl list devicetypes | grep -i iphone | head -5
+          xcodebuild -project "$PROJECT" -list || true
 
-      - name: Pick newest available iOS simulator
+      - name: Pick simulator (from xcodebuild -showdestinations)
         id: sim
         run: |
-          DEV=$(xcrun simctl list devices available | grep -Eo 'iPhone [0-9]+[^(]*\(([0-9.]+)\)' | head -1 | sed -E 's/ \(([0-9.]+)\)$//')
+          set -e
+          # ask xcodebuild which destinations actually exist for this scheme
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations > /tmp/dest.txt 2>&1 || true
+          cat /tmp/dest.txt | head -40
+          DEV=$(grep -oE 'name:[^,}]+' /tmp/dest.txt | sed 's/name: *//' | grep -E '^iPhone' | head -1 | xargs)
+          if [ -z "$DEV" ]; then
+            echo "no iPhone simulator found, falling back to 'iPhone 17'"
+            DEV="iPhone 17"
+          fi
           echo "device=$DEV" >> "$GITHUB_OUTPUT"
-          echo "chosen: $DEV"
+          echo "chosen: [$DEV]"
 
-      - name: Resolve project
+      - name: Resolve project (xcodegen if project.yml)
         run: |
           if [ -f project.yml ]; then
-            brew install xcodegen || true
+            brew install xcodegen
             xcodegen generate
           fi
 
       - name: Build & test
         run: |
           set -o pipefail
-          xcodebuild test \
-            -project SwingMusicApp.xcodeproj \
-            -scheme SwingMusicApp \
-            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }}" \
-            -resultBundlePath TestResults.xcresult \
+          DEST="platform=iOS Simulator,name=${{ steps.sim.outputs.device }}"
+          echo "destination: $DEST"
+          xcodebuild build-for-testing test-without-building \
+            -project "$PROJECT" -scheme "$SCHEME" \
+            -destination "$DEST" \
+            -destination-timeout 180 \
             CODE_SIGNING_ALLOWED=NO \
-            | xcbeautify || xcodebuild test \
-            -project SwingMusicApp.xcodeproj \
-            -scheme SwingMusicApp \
-            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.device }}" \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results
-          path: TestResults.xcresult
-          if-no-files-found: ignore
+            -resultBundlePath TestResults.xcresult 2>&1 | tail -200
