@@ -50,6 +50,35 @@ jobs:
           echo "chosen id=[$DEVID] name=[$DEVNAME]"
 
 
+      - name: Work around actool .icon bundle bug on Xcode 26.6
+        run: |
+          # actool fails on the Icon Composer .icon bundle ("Could not open AppIcon.icon")
+          # on Xcode 26.6 runners. Swap it for a plain AppIcon.appiconset generated from
+          # the existing assets so the target still has an icon.
+          if [ -d SwingMusic/AppIcon.icon ]; then
+            mv SwingMusic/AppIcon.icon SwingMusic/AppIcon.icon.disabled
+            DIR=SwingMusic/Assets.xcassets/AppIcon.appiconset
+            mkdir -p "$DIR"
+            SRC=$(find SwingMusic/AppIcon.icon.disabled -name '*.png' | head -1)
+            if [ -n "$SRC" ]; then cp "$SRC" "$DIR/icon-1024.png"; fi
+            cat > "$DIR/Contents.json" <<'JSON'
+          {"images":[],"info":{"author":"xcode","version":1}}
+          JSON
+            python3 - "$DIR" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+if os.path.exists(os.path.join(d, "icon-1024.png")):
+    imgs = [{"filename": "icon-1024.png", "idiom": "universal",
+             "platform": "ios", "size": "1024x1024"}]
+else:
+    imgs = []
+json.dump({"images": imgs, "info": {"author": "xcode", "version": 1}},
+          open(os.path.join(d, "Contents.json"), "w"), indent=2)
+PY
+            # ASSETCATALOG_COMPILER_APPICON_NAME still points at AppIcon, now a normal set
+            echo "icon workaround applied"
+          fi
+
       - name: Build & test
         run: |
           set -o pipefail
