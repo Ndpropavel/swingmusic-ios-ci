@@ -87,6 +87,11 @@ final class AMLLEngine: ObservableObject {
 
     static var lyricsServers: [String] {
         var out: [String] = []
+        // Наш сервер отдаёт лирику сам — через API-клиент, с токеном.
+        // Ставим его первым: он знает про .lrc рядом с файлом, кэш и Яндекс.
+        if let s = UserDefaults.standard.string(forKey: "server"), !s.isEmpty {
+            out.append(s)
+        }
         if let s = UserDefaults.standard.string(forKey: "lyricsServer"), !s.isEmpty { out.append(s) }
         if let s = UserDefaults.standard.string(forKey: "server"),
            var c = URLComponents(string: s), let host = c.host, host != "localhost", host != "127.0.0.1" {
@@ -132,6 +137,20 @@ final class AMLLEngine: ObservableObject {
         }
         let id = track.id
 
+        // 1) Наш сервер: /api/lyrics/<trackhash> — .lrc рядом с файлом,
+        //    кэш и скачивание с Яндекса уже на бэкенде.
+        let serverTask = Task { () -> ParsedLyrics? in
+            guard let r = try? await API.shared.serverLyrics(id: id), r.isFound else { return nil }
+            let synced = r.synced ?? (r.format == "lrc")
+            let parsed = r.lines.compactMap { line -> LyricLine? in
+                let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { return nil }
+                return LyricLine(text: text, time: (line.time ?? 0) / 1000.0)
+            }
+            guard !parsed.isEmpty else { return nil }
+            return ParsedLyrics(lines: parsed, synced: synced, copyright: "Lyrics by server")
+        }
+
         let info = LDDCLyrics.Track(title: track.title, artists: (track.artists ?? []).map(\.name),
                                     album: track.album, duration: track.duration)
         let inApp = InAppResult()
@@ -173,6 +192,17 @@ final class AMLLEngine: ObservableObject {
                 print("🎤 AMLL: Wort-Lyrics aus der App (\(d.Provider ?? "?"))")
             }
             guard !Task.isCancelled, self.loadedID == id else { return }
+            // 0) Лирика с нашего сервера — самый точный источник (.lrc/tags/Яндекс).
+            if let server = await serverTask.value, !Task.isCancelled, self.loadedID == id {
+                Self.cache[id] = (server.lines, [], nil, "server")
+                self.lines = server.lines
+                self.writers = []
+                self.syncedBy = nil
+                self.provider = "server"
+                self.state = .ready
+                print("🎤 AMLL: \(server.lines.count) Zeilen vom Server")
+                return
+            }
             guard let doc else {
                 if result == nil, !urls.isEmpty { self.loadedID = nil }
                 self.state = .empty
