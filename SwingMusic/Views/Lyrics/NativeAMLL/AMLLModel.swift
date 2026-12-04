@@ -194,13 +194,21 @@ final class AMLLEngine: ObservableObject {
             guard !Task.isCancelled, self.loadedID == id else { return }
             // 0) Лирика с нашего сервера — самый точный источник (.lrc/tags/Яндекс).
             if let server = await serverTask.value, !Task.isCancelled, self.loadedID == id {
-                Self.cache[id] = (server.lines, [], nil, "server")
-                self.lines = server.lines
+                let converted: [AMLLLine] = server.lines.map { line in
+                    let words = [(end: line.time + 4.0, text: line.text)]
+                    return AMLLLine(
+                        words: words.map { AMLLWord(text: $0.text, start: $0.end - 4.0, end: $0.end) },
+                        bg: [],
+                        opposite: false
+                    )
+                }
+                Self.cache[id] = (converted, [], nil, "server")
+                self.lines = converted
                 self.writers = []
                 self.syncedBy = nil
                 self.provider = "server"
                 self.state = .ready
-                print("🎤 AMLL: \(server.lines.count) Zeilen vom Server")
+                print("🎤 AMLL: \(converted.count) Zeilen vom Server")
                 return
             }
             guard let doc else {
