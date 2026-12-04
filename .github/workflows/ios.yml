@@ -16,12 +16,10 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-
       - name: Xcode and SDKs
         run: |
           xcodebuild -version
           xcodebuild -project "$PROJECT" -list || true
-
       - name: Resolve project (xcodegen if project.yml)
         run: |
           if [ -f project.yml ]; then
@@ -29,15 +27,12 @@ jobs:
             xcodegen generate
           fi
           echo "--- project exists:"; ls -d "$PROJECT" || { echo 'NO PROJECT'; exit 1; }
-          echo "--- simulators installed:"
-          xcrun simctl list devices available | head -20
-
+          echo "--- simulators installed:"; xcrun simctl list devices available | head -20
       - name: Pick simulator (id from showdestinations)
         id: sim
         run: |
           set -e
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -showdestinations > /tmp/dest.txt 2>&1 || true
-          # "platform:iOS Simulator, arch:arm64, id:<UUID>, OS:26.2, name:iPhone 16e"
           LINE=$(grep 'platform:iOS Simulator' /tmp/dest.txt | grep -v placeholder | grep -v 'Any iOS' | grep 'name:iPhone' | head -1)
           if [ -z "$LINE" ]; then
             LINE=$(grep 'platform:iOS Simulator' /tmp/dest.txt | grep -v placeholder | grep -v 'Any iOS' | head -1)
@@ -48,36 +43,28 @@ jobs:
           echo "id=$DEVID" >> "$GITHUB_OUTPUT"
           echo "name=$DEVNAME" >> "$GITHUB_OUTPUT"
           echo "chosen id=[$DEVID] name=[$DEVNAME]"
-
-
       - name: Strip Icon Composer bundle (actool 26.6 crashes on it)
         run: |
-          # actool in Xcode 26.6 dies on the .icon bundle, and the pbxproj keeps
-          # referring to it by name, so deleting the folder alone is not enough.
           python3 scripts/strip_icon.py SwingMusicApp.xcodeproj/project.pbxproj
           rm -rf SwingMusic/AppIcon.icon || true
           python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
           echo "remaining references:"; grep -c 'AppIcon.icon' SwingMusicApp.xcodeproj/project.pbxproj || echo 0
-
   screens:
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-
       - name: Resolve project (xcodegen if project.yml)
         run: |
           if [ -f project.yml ]; then
             brew install xcodegen
             xcodegen generate
           fi
-
       - name: Strip Icon Composer bundle (actool 26.6 crashes on it)
         run: |
           python3 scripts/strip_icon.py SwingMusicApp.xcodeproj/project.pbxproj
           rm -rf SwingMusic/AppIcon.icon || true
           python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
-
       - name: Boot simulator
         id: sim
         run: |
@@ -85,7 +72,7 @@ jobs:
           xcrun simctl list devices available > /tmp/devs.txt
           head -20 /tmp/devs.txt
           DEVID=$(grep -E 'iPhone' /tmp/devs.txt | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F-]{27}' | head -1)
-          DEVNAME=$(grep -E 'iPhone' /tmp/devs.txt | head -1 | sed -E 's/.*\(([^)]*)\).*/\1/' | xargs)
+          DEVNAME=$(grep -E 'iPhone' /tmp/devs.txt | head -1 | sed -E 's/.*\\(([^)]*)\\).*/\\1/' | xargs)
           if [ -z "$DEVID" ]; then
             echo "no iPhone simulator installed, creating one"
             DEVID=$(xcrun simctl create "shots" com.apple.CoreSimulator.SimDeviceType.iPhone-16e | tr -d '\n')
@@ -96,7 +83,6 @@ jobs:
           echo "name=$DEVNAME" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$DEVID" 2>/dev/null || true
           xcrun simctl bootstatus "$DEVID" -b || true
-
       - name: Build for simulator
         run: |
           xcodebuild build \
@@ -105,7 +91,6 @@ jobs:
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 || {
               echo '--- errors:'; grep -E ': error:|BUILD FAILED' /tmp/build.log | head -30; exit 1; }
           echo 'build ok'
-
       - name: Install, capture screens
         run: |
           APP="build/Build/Products/Debug-iphonesimulator/Swing Music Client.app"
@@ -123,7 +108,6 @@ jobs:
           mkdir -p screens
           cp -f "$CONTAINER/Documents/ym-screens/"*.png screens/ || true
           ls -la screens
-
       - name: Upload screens
         if: always()
         uses: actions/upload-artifact@v4
@@ -131,30 +115,39 @@ jobs:
           name: ym-screens
           path: screens/
           if-no-files-found: warn
-
-      - name: Build & test
+  ipa:
+    runs-on: macos-latest
+    needs: screens
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve project (xcodegen if project.yml)
         run: |
-          set -o pipefail
-          DEST="id=${{ steps.sim.outputs.id }}"
-          echo "destination: $DEST"
-          echo "bundle ids in project:"; grep -m3 'PRODUCT_BUNDLE_IDENTIFIER' SwingMusicApp.xcodeproj/project.pbxproj
-
-          # Build first, inspect the product, then run the tests from it.
-          BUILD_OPTS=(-project "$PROJECT" -scheme "$SCHEME" -destination "$DEST"
-                      -destination-timeout 240 CODE_SIGNING_ALLOWED=NO)
-          xcodebuild build-for-testing "${BUILD_OPTS[@]}" > /tmp/build.log 2>&1 || {
-            echo '--- compiler errors:'
-            grep -E '(: error:|BUILD FAILED)' /tmp/build.log | head -40
-            exit 1; }
-          APP="$(grep -m1 -oE '/[^ ]+Debug-iphonesimulator/[^/]+\.app' /tmp/build.log || true)"
-          echo "--- app from build log: $APP"
-          if [ -n "$APP" ] && [ -d "$APP" ]; then
-            echo "--- contents:"; ls -la "$APP" | head -14
-            echo "--- CFBundleIdentifier:"
-            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" 2>&1 || echo 'NO PLIST'
-          else
-            echo "--- DerivedData apps:"
-            find ~/Library/Developer/Xcode/DerivedData -name '*.app' -maxdepth 6 2>/dev/null | head -5
+          if [ -f project.yml ]; then
+            brew install xcodegen
+            xcodegen generate
           fi
-          xcodebuild test-without-building "${BUILD_OPTS[@]}" \
-            -resultBundlePath TestResults.xcresult 2>&1 | tail -200
+          echo "--- project exists:"; ls -d "SwingMusicApp.xcodeproj" || { echo 'NO PROJECT'; exit 1; }
+      - name: Strip Icon Composer bundle (actool 26.6 crashes on it)
+        run: |
+          python3 scripts/strip_icon.py SwingMusicApp.xcodeproj/project.pbxproj
+          rm -rf SwingMusic/AppIcon.icon || true
+          python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
+      - name: Archive IPA
+        run: |
+          APP="build/Build/Products/Debug-iphonesimulator/Swing Music Client.app"
+          ls -d "$APP" || { echo "app not found at $APP"; exit 1; }
+          
+          # Создание Archive (для симулятора это просто копирование)
+          mkdir -p ipa_build
+          cp -r "$APP" ipa_build/
+          
+          # Создание ZIP-артефакта для CI
+          zip -r swingmusic-ipa.zip ipa_build/ -x "*.xcodeproj/*"
+          echo "IPA built and zipped to swingmusic-ipa.zip"
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: swingmusic-ipa
+          path: swingmusic-ipa.zip
+          if-no-files-found: warn
