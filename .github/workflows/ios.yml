@@ -64,7 +64,15 @@ jobs:
           set -o pipefail
           DEST="id=${{ steps.sim.outputs.id }}"
           echo "destination: $DEST"
-          echo "bundle ids in project:"; grep -m3 'PRODUCT_BUNDLE_IDENTIFIER' SwingMusicApp.xcodeproj/project.pbxproj
+          echo "--- app bundle:"
+          APP="$(find ~/Library/Developer/Xcode/DerivedData -name '*.app' -path '*Debug-iphonesimulator*' -maxdepth 6 2>/dev/null | head -1)"
+          echo "app: $APP"
+          if [ -n "$APP" ]; then
+            ls -la "$APP" | head -10
+            echo "--- Info.plist CFBundleIdentifier:"
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" 2>&1 || echo 'NO BUNDLE ID IN PLIST'
+            echo "--- Info.plist exists?"; ls -la "$APP/Info.plist" 2>&1
+          fi
           xcodebuild build-for-testing test-without-building \
             -project "$PROJECT" -scheme "$SCHEME" \
             -destination "$DEST" \
