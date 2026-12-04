@@ -66,7 +66,7 @@ struct QueueDrawer: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(.primary.opacity(0.08))
-                    if let img = track.image, let url = API.shared.img(img) {
+                    if !track.image.isEmpty, let url = API.shared.img(track.image) {
                         AsyncImage(url: url) { phase in
                             if let image = phase.image {
                                 image.resizable().scaledToFill()
