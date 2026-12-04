@@ -62,26 +62,8 @@ struct YMArtistView: View {
 
     private var header: some View {
         VStack(spacing: 14) {
-            ZStack {
-                Circle().fill(.primary.opacity(0.08))
-                if let url = API.shared.artistImg(info.image) {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Image(systemName: "music.mic")
-                                .font(.system(size: 40))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .clipShape(Circle())
-                } else {
-                    Image(systemName: "music.mic")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: portraitSide, height: portraitSide)
+            Img(url: API.shared.artistImg(info.image), radius: portraitSide / 2)
+                .frame(width: portraitSide, height: portraitSide)
             .shadow(color: .black.opacity(0.4), radius: 22, y: 8)
 
             VStack(spacing: 4) {
@@ -184,22 +166,8 @@ struct YMArtistView: View {
                 ForEach(page.shown, id: \.id) { album in
                     NavigationLink(value: album) {
                         VStack(alignment: .leading, spacing: 6) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(.primary.opacity(0.08))
-                                if let url = API.shared.img(album.image) {
-                                    AsyncImage(url: url) { phase in
-                                        if let image = phase.image {
-                                            image.resizable().scaledToFill()
-                                        } else {
-                                            Image(systemName: "square.stack")
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                            }
-                            .aspectRatio(1, contentMode: .fit)
+                            Img(url: API.shared.img(album.image), radius: 10)
+                                .aspectRatio(1, contentMode: .fit)
 
                             Text(album.title)
                                 .font(.footnote.weight(.medium))

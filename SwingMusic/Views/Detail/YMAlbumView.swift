@@ -63,23 +63,10 @@ struct YMAlbumView: View {
 
     private var header: some View {
         VStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(.primary.opacity(0.08))
-                if let url = API.shared.img(info.image) {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Image(systemName: "square.stack")
-                                .font(.system(size: 40))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-            }
-            .frame(width: coverSide, height: coverSide)
+            // Img берёт картинку из своего кэша: работает и в ImageRenderer,
+            // в отличие от AsyncImage, который в рендере не успевает загрузиться.
+            Img(url: API.shared.img(info.image), radius: 12)
+                .frame(width: coverSide, height: coverSide)
             .shadow(color: .black.opacity(0.45), radius: 24, y: 8)
 
             VStack(spacing: 4) {

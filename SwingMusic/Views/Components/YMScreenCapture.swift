@@ -40,6 +40,18 @@ enum YMScreenCapture {
                 .environment(state)
                 .environment(\.colorScheme, .dark)
         )
+        // Простая проверка, что рендер вообще рисует текст (иначе экраны пустые).
+        await shoot(
+            name: "00-selftest",
+            view: VStack(spacing: 12) {
+                Text("SELFTEST").font(.system(size: 40, weight: .bold)).foregroundStyle(.white)
+                Rectangle().fill(Color.red).frame(width: 200, height: 60)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        )
+
         await shoot(
             name: "03-player-bar",
             view: YMPlayerBarPreview(track: tracks[0])
@@ -60,6 +72,8 @@ enum YMScreenCapture {
 
     /// Рендер вьюхи в PNG 1170×2532 (iPhone 15 при scale 3 — 390×844pt).
     private static func shoot<V: View>(name: String, view: V) async {
+        // Даём вьюхе отрисоваться до первого кадра — ImageRenderer снимает синхронно.
+        await Task.yield()
         let renderer = ImageRenderer(content: view.frame(width: 390, height: 844))
         renderer.scale = 3
         renderer.isOpaque = true
