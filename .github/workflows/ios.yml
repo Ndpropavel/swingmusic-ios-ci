@@ -64,18 +64,22 @@ jobs:
           set -o pipefail
           DEST="id=${{ steps.sim.outputs.id }}"
           echo "destination: $DEST"
-          echo "--- app bundle:"
-          APP="$(find ~/Library/Developer/Xcode/DerivedData -name '*.app' -path '*Debug-iphonesimulator*' -maxdepth 6 2>/dev/null | head -1)"
-          echo "app: $APP"
-          if [ -n "$APP" ]; then
-            ls -la "$APP" | head -10
-            echo "--- Info.plist CFBundleIdentifier:"
-            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" 2>&1 || echo 'NO BUNDLE ID IN PLIST'
-            echo "--- Info.plist exists?"; ls -la "$APP/Info.plist" 2>&1
+          echo "bundle ids in project:"; grep -m3 'PRODUCT_BUNDLE_IDENTIFIER' SwingMusicApp.xcodeproj/project.pbxproj
+
+          # Build first, inspect the product, then run the tests from it.
+          BUILD_OPTS=(-project "$PROJECT" -scheme "$SCHEME" -destination "$DEST"
+                      -destination-timeout 240 CODE_SIGNING_ALLOWED=NO)
+          xcodebuild build-for-testing "${BUILD_OPTS[@]}" > /tmp/build.log 2>&1 || {
+            echo '--- build failed, tail:'; tail -50 /tmp/build.log; exit 1; }
+          APP="$(grep -m1 -oE '/[^ ]+Debug-iphonesimulator/[^/]+\.app' /tmp/build.log || true)"
+          echo "--- app from build log: $APP"
+          if [ -n "$APP" ] && [ -d "$APP" ]; then
+            echo "--- contents:"; ls -la "$APP" | head -14
+            echo "--- CFBundleIdentifier:"
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" 2>&1 || echo 'NO PLIST'
+          else
+            echo "--- DerivedData apps:"
+            find ~/Library/Developer/Xcode/DerivedData -name '*.app' -maxdepth 6 2>/dev/null | head -5
           fi
-          xcodebuild build-for-testing test-without-building \
-            -project "$PROJECT" -scheme "$SCHEME" \
-            -destination "$DEST" \
-            -destination-timeout 240 \
-            CODE_SIGNING_ALLOWED=NO \
+          xcodebuild test-without-building "${BUILD_OPTS[@]}" \
             -resultBundlePath TestResults.xcresult 2>&1 | tail -200
