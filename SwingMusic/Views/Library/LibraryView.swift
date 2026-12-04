@@ -141,6 +141,7 @@ struct LibraryView: View {
                 case .songs: FavoriteTracksView()
                 case .favoriteSongs: FavoriteTracksView()
                 case .downloads: DownloadsView()
+                case .dropbox: DropboxView()
                 }
             }
             .appDestinations(zoom: zoomNS)
@@ -247,6 +248,7 @@ enum LibItem: String, CaseIterable, Identifiable, Hashable {
     case songs = "Songs"
     case favoriteSongs = "Favorite Songs"
     case downloads = "Downloads"
+    case dropbox = "Download by link"
 
     var id: String { rawValue }
 
@@ -263,6 +265,7 @@ enum LibItem: String, CaseIterable, Identifiable, Hashable {
         case .songs: "music.note"
         case .favoriteSongs: "heart.fill"
         case .downloads: "arrow.down.circle.fill"
+        case .dropbox: "link.badge.plus"
         }
     }
 
@@ -277,6 +280,7 @@ enum LibItem: String, CaseIterable, Identifiable, Hashable {
         case .recentlyPlayed: .green
         case .songs: .blue
         case .downloads: .green
+        case .dropbox: .indigo
         }
     }
 }
