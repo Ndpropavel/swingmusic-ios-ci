@@ -64,6 +64,7 @@ jobs:
           set -o pipefail
           DEST="id=${{ steps.sim.outputs.id }}"
           echo "destination: $DEST"
+          echo "bundle ids in project:"; grep -m3 'PRODUCT_BUNDLE_IDENTIFIER' SwingMusicApp.xcodeproj/project.pbxproj
           xcodebuild build-for-testing test-without-building \
             -project "$PROJECT" -scheme "$SCHEME" \
             -destination "$DEST" \
