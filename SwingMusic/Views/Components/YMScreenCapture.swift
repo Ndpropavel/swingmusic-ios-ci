@@ -27,13 +27,18 @@ enum YMScreenCapture {
 
         await preload(Array(albums.prefix(2)) + [], tracks: Array(tracks.prefix(6)), artist: artist)
 
+        // Тёмная схема обязательна: без неё фон белый на белом.
         await shoot(
             name: "01-album",
-            view: YMAlbumView(album: album).environment(state)
+            view: YMAlbumView(album: album)
+                .environment(state)
+                .environment(\.colorScheme, .dark)
         )
         await shoot(
             name: "02-artist",
-            view: YMArtistView(artist: artist).environment(state)
+            view: YMArtistView(artist: artist)
+                .environment(state)
+                .environment(\.colorScheme, .dark)
         )
         await shoot(
             name: "03-player-bar",
@@ -42,6 +47,7 @@ enum YMScreenCapture {
                 .padding(.vertical, 8)
                 .background(Color.black)
                 .environment(state)
+                .environment(\.colorScheme, .dark)
         )
 
         print("📸 YM screens written to Documents/ym-screens")
