@@ -63,6 +63,14 @@ enum YMScreenCapture {
         )
 
         print("📸 YM screens written to Documents/ym-screens")
+        // Логируем, какие файлы получились:
+        let fm = FileManager.default
+        let screensDir = docsDir().appendingPathComponent("ym-screens")
+        if let files = try? fm.contentsOfDirectory(at: screensDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for f in files {
+                print("export: \(f.lastPathComponent)")
+            }
+        }
         // Прогон в CI закончился — выходим сами, чтобы шаг не висел.
         if UserDefaults.standard.bool(forKey: "captureYMExit") {
             try? await Task.sleep(nanoseconds: 500_000_000)
