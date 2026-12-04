@@ -70,7 +70,9 @@ jobs:
           BUILD_OPTS=(-project "$PROJECT" -scheme "$SCHEME" -destination "$DEST"
                       -destination-timeout 240 CODE_SIGNING_ALLOWED=NO)
           xcodebuild build-for-testing "${BUILD_OPTS[@]}" > /tmp/build.log 2>&1 || {
-            echo '--- build failed, tail:'; tail -50 /tmp/build.log; exit 1; }
+            echo '--- compiler errors:'
+            grep -E '(: error:|BUILD FAILED)' /tmp/build.log | head -40
+            exit 1; }
           APP="$(grep -m1 -oE '/[^ ]+Debug-iphonesimulator/[^/]+\.app' /tmp/build.log || true)"
           echo "--- app from build log: $APP"
           if [ -n "$APP" ] && [ -d "$APP" ]; then

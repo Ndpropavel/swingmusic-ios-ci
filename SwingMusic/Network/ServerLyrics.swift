@@ -21,9 +21,14 @@ struct ServerLyricsLine: Decodable {
             return
         }
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.time = (try? c.decodeIfPresent(Double.self, forKey: .time)).flatMap { $0 }
-            ?? (try? c.decodeIfPresent(Int.self, forKey: .time)).map(Double.init)
         self.text = (try? c.decode(String.self, forKey: .text)) ?? ""
+        if let d = try? c.decode(Double.self, forKey: .time) {
+            self.time = d
+        } else if let i = try? c.decode(Int.self, forKey: .time) {
+            self.time = Double(i)
+        } else {
+            self.time = nil
+        }
     }
 
     enum CodingKeys: String, CodingKey { case time, text }
