@@ -145,7 +145,7 @@ final class AMLLEngine: ObservableObject {
             let parsed = r.lines.compactMap { line -> LyricLine? in
                 let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { return nil }
-                return LyricLine(text: text, time: (line.time ?? 0) / 1000.0)
+                return LyricLine(time: (line.time ?? 0) / 1000.0, text: text)
             }
             guard !parsed.isEmpty else { return nil }
             return ParsedLyrics(lines: parsed, synced: synced, copyright: "Lyrics by server")
