@@ -81,11 +81,17 @@ jobs:
       - name: Boot simulator
         id: sim
         run: |
-          xcodebuild -project "SwingMusicApp.xcodeproj" -scheme "SwingMusicApp" -showdestinations > /tmp/dest.txt 2>&1 || true
-          LINE=$(grep 'platform:iOS Simulator' /tmp/dest.txt | grep -v placeholder | grep 'name:iPhone' | head -1)
-          DEVID=$(echo "$LINE" | grep -oE 'id:[0-9A-Fa-f-]+' | cut -d: -f2)
-          DEVNAME=$(echo "$LINE" | grep -oE 'name:[^,}]+' | cut -d: -f2- | xargs)
-          echo "device=$DEVNAME id=$DEVID"
+          # Сначала спрашиваем simctl: устройства, которые реально установлены.
+          xcrun simctl list devices available > /tmp/devs.txt
+          head -20 /tmp/devs.txt
+          DEVID=$(grep -E 'iPhone' /tmp/devs.txt | head -1 | grep -oE '[0-9A-F]{8}-[0-9A-F-]{27}' | head -1)
+          DEVNAME=$(grep -E 'iPhone' /tmp/devs.txt | head -1 | sed -E 's/.*\(([^)]*)\).*/\1/' | xargs)
+          if [ -z "$DEVID" ]; then
+            echo "no iPhone simulator installed, creating one"
+            DEVID=$(xcrun simctl create "shots" com.apple.CoreSimulator.SimDeviceType.iPhone-16e | tr -d '\n')
+            DEVNAME="shots"
+          fi
+          echo "device=[$DEVNAME] id=[$DEVID]"
           echo "id=$DEVID" >> "$GITHUB_OUTPUT"
           echo "name=$DEVNAME" >> "$GITHUB_OUTPUT"
           xcrun simctl boot "$DEVID" 2>/dev/null || true
