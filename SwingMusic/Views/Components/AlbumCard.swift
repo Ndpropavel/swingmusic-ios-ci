@@ -36,7 +36,7 @@ extension View {
                 YMAlbumView(album: $0).zoomTransition("album-\($0.albumhash)", in: ns)
             }
             .navigationDestination(for: Artist.self) {
-                ArtistDetailView(artist: $0).zoomTransition("artist-\($0.artisthash)", in: ns)
+                YMArtistView(artist: $0).zoomTransition("artist-\($0.artisthash)", in: ns)
             }
             .navigationDestination(for: Playlist.self) {
                 PlaylistDetailView(id: $0.id, name: $0.name).zoomTransition("playlist-\($0.id)", in: ns)
