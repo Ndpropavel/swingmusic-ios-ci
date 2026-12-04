@@ -33,7 +33,7 @@ extension View {
     func appDestinations(zoom ns: Namespace.ID?) -> some View {
         self
             .navigationDestination(for: Album.self) {
-                AlbumDetailView(album: $0).zoomTransition("album-\($0.albumhash)", in: ns)
+                YMAlbumView(album: $0).zoomTransition("album-\($0.albumhash)", in: ns)
             }
             .navigationDestination(for: Artist.self) {
                 ArtistDetailView(artist: $0).zoomTransition("artist-\($0.artisthash)", in: ns)
