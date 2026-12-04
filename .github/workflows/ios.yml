@@ -59,6 +59,73 @@ jobs:
           python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
           echo "remaining references:"; grep -c 'AppIcon.icon' SwingMusicApp.xcodeproj/project.pbxproj || echo 0
 
+  screens:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve project (xcodegen if project.yml)
+        run: |
+          if [ -f project.yml ]; then
+            brew install xcodegen
+            xcodegen generate
+          fi
+
+      - name: Strip Icon Composer bundle (actool 26.6 crashes on it)
+        run: |
+          python3 scripts/strip_icon.py SwingMusicApp.xcodeproj/project.pbxproj
+          rm -rf SwingMusic/AppIcon.icon || true
+          python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
+
+      - name: Boot simulator
+        id: sim
+        run: |
+          xcodebuild -project "SwingMusicApp.xcodeproj" -scheme "SwingMusicApp" -showdestinations > /tmp/dest.txt 2>&1 || true
+          LINE=$(grep 'platform:iOS Simulator' /tmp/dest.txt | grep -v placeholder | grep 'name:iPhone' | head -1)
+          DEVID=$(echo "$LINE" | grep -oE 'id:[0-9A-Fa-f-]+' | cut -d: -f2)
+          DEVNAME=$(echo "$LINE" | grep -oE 'name:[^,}]+' | cut -d: -f2- | xargs)
+          echo "device=$DEVNAME id=$DEVID"
+          echo "id=$DEVID" >> "$GITHUB_OUTPUT"
+          echo "name=$DEVNAME" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$DEVID" 2>/dev/null || true
+          xcrun simctl bootstatus "$DEVID" -b || true
+
+      - name: Build for simulator
+        run: |
+          xcodebuild build \
+            -project SwingMusicApp.xcodeproj -scheme SwingMusicApp \
+            -destination "id=${{ steps.sim.outputs.id }}" \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO > /tmp/build.log 2>&1 || {
+              echo '--- errors:'; grep -E ': error:|BUILD FAILED' /tmp/build.log | head -30; exit 1; }
+          echo 'build ok'
+
+      - name: Install, capture screens
+        run: |
+          APP="build/Build/Products/Debug-iphonesimulator/Swing Music Client.app"
+          ls -d "$APP"
+          xcrun simctl install "${{ steps.sim.outputs.id }}" "$APP"
+          xcrun simctl launch "${{ steps.sim.outputs.id }}" com.swingmusic.app -captureYMScreens YES -captureYMExit YES &
+          LAUNCH_PID=$!
+          # Ждём, пока приложение само отрисует экраны и выйдет.
+          for i in $(seq 1 24); do
+            sleep 5
+            if ! kill -0 $LAUNCH_PID 2>/dev/null; then break; fi
+          done
+          CONTAINER=$(xcrun simctl get_app_container "${{ steps.sim.outputs.id }}" com.swingmusic.app data || true)
+          echo "container: $CONTAINER"
+          mkdir -p screens
+          cp -f "$CONTAINER/Documents/ym-screens/"*.png screens/ || true
+          ls -la screens
+
+      - name: Upload screens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ym-screens
+          path: screens/
+          if-no-files-found: warn
+
       - name: Build & test
         run: |
           set -o pipefail

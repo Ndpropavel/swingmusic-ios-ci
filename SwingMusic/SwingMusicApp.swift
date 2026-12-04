@@ -55,6 +55,7 @@ struct SwingMusicApp: App {
                     .task {
                         ComponentExporter.runIfRequested(state: state)
                         DebugCapture.runIfRequested(state: state)
+                        YMScreenCapture.runIfRequested(state: state)
                     }
             )
             #endif
