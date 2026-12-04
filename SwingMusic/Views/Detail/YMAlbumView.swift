@@ -15,6 +15,15 @@ struct YMAlbumView: View {
     private var tracks: [Track] { detail?.tracks ?? [] }
 
     var body: some View {
+        // Плотный фон под всем содержимым: без него ImageRenderer снимает белое на белом,
+        // а на устройстве экран остаётся без подложки под списком треков.
+        ZStack {
+            Color.black.ignoresSafeArea()
+            content
+        }
+    }
+
+    private var content: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 0) {
                 header

@@ -16,6 +16,13 @@ struct YMArtistView: View {
     private var albums: [Album] { detail?.albumSections.flatMap(\.albums) ?? [] }
 
     var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            content
+        }
+    }
+
+    private var content: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 0) {
                 header
