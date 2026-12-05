@@ -83,6 +83,21 @@ enum YMScreenCapture {
             .environment(\.colorScheme, .dark)
         )
 
+        // Диагностика: тот же экран без ScrollView/фон-модификатора. Если и он чёрный —
+        // проблема в самих вью/данных, а не в обёртке рендера.
+        await shoot(
+            name: "99-debug-album-header",
+            view: VStack(spacing: 8) {
+                Text("ALBUM DBG").font(.system(size: 24, weight: .bold)).foregroundStyle(.white)
+                Text("tracks=\(Self.previewAlbumDetail.tracks.count) title=\(Self.previewAlbumDetail.info.title)")
+                    .font(.system(size: 14)).foregroundStyle(.white)
+                Rectangle().fill(Color.appAccent).frame(width: 200, height: 40)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+        )
+
         print("📸 YM screens written to Documents/ym-screens")
         // Логируем, какие файлы получились:
         let fm = FileManager.default
