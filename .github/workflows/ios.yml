@@ -116,9 +116,11 @@ jobs:
           path: screens/
           if-no-files-found: warn
   ipa:
+    # Сборка НЕподписанного IPA для сайдлоада (TrollStore / ESign / Sideloadly / AltStore).
+    # Подписанный TestFlight-билд делает отдельный testflight.yml и требует сертификат,
+    # а в этом репозитории секретов нет — поэтому здесь device-архив с CODE_SIGNING_ALLOWED=NO.
     runs-on: macos-latest
-    needs: screens
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Resolve project (xcodegen if project.yml)
@@ -127,27 +129,45 @@ jobs:
             brew install xcodegen
             xcodegen generate
           fi
-          echo "--- project exists:"; ls -d "SwingMusicApp.xcodeproj" || { echo 'NO PROJECT'; exit 1; }
+          echo "--- project exists:"; ls -d SwingMusicApp.xcodeproj || { echo 'NO PROJECT'; exit 1; }
       - name: Strip Icon Composer bundle (actool 26.6 crashes on it)
         run: |
           python3 scripts/strip_icon.py SwingMusicApp.xcodeproj/project.pbxproj
           rm -rf SwingMusic/AppIcon.icon || true
           python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
-      - name: Archive IPA
+      - name: Archive (unsigned, device)
         run: |
-          APP="build/Build/Products/Debug-iphonesimulator/Swing Music Client.app"
-          ls -d "$APP" || { echo "app not found at $APP"; exit 1; }
-          
-          # Создание Archive (для симулятора это просто копирование)
-          mkdir -p ipa_build
-          cp -r "$APP" ipa_build/
-          
-          # Создание ZIP-артефакта для CI
-          zip -r swingmusic-ipa.zip ipa_build/ -x "*.xcodeproj/*"
-          echo "IPA built and zipped to swingmusic-ipa.zip"
+          set -o pipefail
+          xcodebuild archive \
+            -project SwingMusicApp.xcodeproj -scheme SwingMusicApp \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/SwingMusic.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            > /tmp/archive.log 2>&1 || {
+              echo '--- errors:'; grep -E ': error:|BUILD FAILED|ARCHIVE FAILED' /tmp/archive.log | head -40; exit 1; }
+          echo 'archive ok'
+          ls -d "$RUNNER_TEMP/SwingMusic.xcarchive/Products/Applications/"*.app
+          # main backend has no application-identifier without signing: strip via entitlements drop
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=$(ls -d "$RUNNER_TEMP/SwingMusic.xcarchive/Products/Applications/"*.app | head -1)
+          echo "app: $APP"
+          rm -rf Payload build_ipa
+          mkdir -p Payload
+          cp -a "$APP" Payload/
+          # Неподписанный .app не должен тянуть _CodeSignature — убираем, если остался.
+          rm -rf Payload/*.app/_CodeSignature || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" Payload/*.app/Info.plist 2>/dev/null || true
+          zip -qry swingmusic-unsigned.ipa Payload
+          ls -lh swingmusic-unsigned.ipa
+          echo "SHA256: $(shasum -a 256 swingmusic-unsigned.ipa | cut -d' ' -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: swingmusic-ipa
-          path: swingmusic-ipa.zip
-          if-no-files-found: warn
+          name: swingmusic-unsigned-ipa
+          path: swingmusic-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30

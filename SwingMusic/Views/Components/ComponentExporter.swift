@@ -108,6 +108,9 @@ enum ComponentExporter {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
+    /// Documents-директория, доступная другим капчурам (YM screens).
+    static func sharedDocsDir() -> URL { docsDir() }
+
     private static func decode<T: Decodable>(_ json: String) -> T {
         try! JSONDecoder().decode(T.self, from: Data(json.utf8))
     }

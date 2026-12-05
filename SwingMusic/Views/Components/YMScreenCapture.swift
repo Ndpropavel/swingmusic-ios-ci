@@ -65,7 +65,7 @@ enum YMScreenCapture {
         print("📸 YM screens written to Documents/ym-screens")
         // Логируем, какие файлы получились:
         let fm = FileManager.default
-        let screensDir = docsDir().appendingPathComponent("ym-screens")
+        let screensDir = ComponentExporter.sharedDocsDir().appendingPathComponent("ym-screens")
         if let files = try? fm.contentsOfDirectory(at: screensDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             for f in files {
                 print("export: \(f.lastPathComponent)")
