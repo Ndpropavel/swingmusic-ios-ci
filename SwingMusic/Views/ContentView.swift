@@ -59,17 +59,17 @@ struct ContentView: View {
     private var tabView: some View {
         @Bindable var state = state
         return TabView(selection: $state.tab) {
-            Tab("Listening Now", systemImage: "house.fill", value: AppState.Tab.home) {
+            Tab("Главная", systemImage: "house.fill", value: AppState.Tab.home) {
                 HomeView()
                     .neutralTint()
                     .blocksTouchesBehindBottomBars()
             }
-            Tab("Library", systemImage: "music.note.list", value: AppState.Tab.library) {
+            Tab("Медиатека", systemImage: "music.note.list", value: AppState.Tab.library) {
                 LibraryView()
                     .neutralTint()
                     .blocksTouchesBehindBottomBars()
             }
-            Tab("Favorites", systemImage: "heart.fill", value: AppState.Tab.favorites) {
+            Tab("Любимое", systemImage: "heart.fill", value: AppState.Tab.favorites) {
                 FavoritesTabView()
                     .neutralTint()
                     .blocksTouchesBehindBottomBars()

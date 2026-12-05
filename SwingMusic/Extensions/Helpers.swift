@@ -188,5 +188,6 @@ struct ThinSlider: View {
 extension Color {
     // The app's accent. Controls default to a neutral tint (see ContentView); only what should stand
     // out (what's playing, primary actions, links) uses this.
-    static let appAccent = Color.blue
+    // Акцент взят из макета «nloverx Music» — фиолетовый, а не системный синий.
+    static let appAccent = Color(red: 0.55, green: 0.30, blue: 0.95)
 }

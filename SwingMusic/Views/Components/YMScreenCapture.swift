@@ -17,6 +17,9 @@ enum YMScreenCapture {
         var albums = (try? await API.shared.recentlyAdded(12)) ?? []
         var artists = (try? await API.shared.artists(limit: 6))?.items ?? []
 
+        // В CI сервер с музыкой недоступен и `try?` возвращает пусто — берём встроенные
+        // примеры, чтобы экраны вообще что-то рисовали. Раньше подстановка пропускалась,
+        // когда сервер вернул не nil, а пустой массив, и снимки выходили чёрными.
         if albums.isEmpty { albums = [Self.sampleAlbum, Self.sampleAlbum2] }
         if artists.isEmpty { artists = [Self.sampleArtist] }
 
@@ -26,6 +29,9 @@ enum YMScreenCapture {
         let artist = artists[0]
 
         await preload(Array(albums.prefix(2)) + [], tracks: Array(tracks.prefix(6)), artist: artist)
+        // Первый проход нужен, чтобы .task во вьюхах успел подтянуть detail и перерисоваться;
+        // ImageRenderer снимает синхронно, поэтому без паузы ловим пустой кадр.
+        await Task.sleep(nanoseconds: 400_000_000)
 
         // Тёмная схема обязательна: без неё фон белый на белом.
         await shoot(
@@ -122,6 +128,7 @@ enum YMScreenCapture {
             let seed = abs(url.lastPathComponent.hashValue)
             await MainActor.run { Img.cache[url.absoluteString] = gradient(seed: seed) }
         }
+
     }
 
     private static func gradient(seed: Int) -> UIImage {
