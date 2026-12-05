@@ -31,7 +31,7 @@ enum YMScreenCapture {
         await preload(Array(albums.prefix(2)) + [], tracks: Array(tracks.prefix(6)), artist: artist)
         // Первый проход нужен, чтобы .task во вьюхах успел подтянуть detail и перерисоваться;
         // ImageRenderer снимает синхронно, поэтому без паузы ловим пустой кадр.
-        await Task.sleep(nanoseconds: 400_000_000)
+        try? await Task.sleep(nanoseconds: 400_000_000)
 
         // Тёмная схема обязательна: без неё фон белый на белом.
         await shoot(
@@ -58,14 +58,29 @@ enum YMScreenCapture {
             .environment(\.colorScheme, .dark)
         )
 
+        // Даём экрану «Сейчас играет» живую модель (state) и образец значений:
+        // первый проход — чтобы вьюхи успели подтянуть детали, затем снимки.
         await shoot(
-            name: "03-player-bar",
-            view: YMPlayerBarPreview(track: tracks[0])
-                .frame(width: 390)
-                .padding(.vertical, 8)
-                .background(Color.black)
-                .environment(state)
-                .environment(\.colorScheme, .dark)
+            name: "04-now-playing",
+            view: YMNowPlayingView(
+                overrides: YMNowPlayingOverrides(
+                    isPlaying: true, time: 102, total: 232,
+                    favorite: true, shuffle: true,
+                    repeatIcon: "repeat.1", repeatLabel: "Repeat one", repeatOn: true
+                )
+            )
+            .environment(state)
+            .environment(\.colorScheme, .dark)
+        )
+        await shoot(
+            name: "05-now-playing-paused",
+            view: YMNowPlayingView(
+                overrides: YMNowPlayingOverrides(
+                    isPlaying: false, time: 46, total: 198, favorite: false
+                )
+            )
+            .environment(state)
+            .environment(\.colorScheme, .dark)
         )
 
         print("📸 YM screens written to Documents/ym-screens")

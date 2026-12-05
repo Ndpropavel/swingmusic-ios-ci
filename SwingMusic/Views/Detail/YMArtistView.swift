@@ -1,10 +1,11 @@
 import SwiftUI
 
 // Страница артиста в стиле Яндекс Музыки: круглый портрет, имя, сводка,
-// кнопки воспроизведения, популярные треки и сетка альбомов.
+// ряд действий, популярные треки с номерами и сетка альбомов.
 struct YMArtistView: View {
     let artist: Artist
     @Environment(AppState.self) var state
+    @ObservedObject private var player = AudioPlayer.shared
 
     @State private var detail: ArtistDetail?
     @State private var loading = true
@@ -62,8 +63,8 @@ struct YMArtistView: View {
 
     private var header: some View {
         VStack(spacing: 14) {
-            Img(url: API.shared.artistImg(info.image), radius: portraitSide / 2)
-                .frame(width: portraitSide, height: portraitSide)
+            // Img берёт картинку из своего кэша: работает и в ImageRenderer.
+            ArtistAvatar(artist: info, size: portraitSide)
             .shadow(color: .black.opacity(0.4), radius: 22, y: 8)
 
             VStack(spacing: 4) {
@@ -72,7 +73,7 @@ struct YMArtistView: View {
                     .multilineTextAlignment(.center)
 
                 let sub = YMArtistSubtitle.text(
-                    albumCount: info.albumcount,
+                    albumCount: info.albumcount ?? (albums.isEmpty ? nil : albums.count),
                     trackCount: info.trackcount,
                     durationSeconds: info.duration
                 )
@@ -83,8 +84,7 @@ struct YMArtistView: View {
                 }
             }
 
-            playButtons
-                .disabled(songs.isEmpty)
+            actionRow
                 .padding(.top, 2)
         }
         .padding(.horizontal, 20)
@@ -96,36 +96,57 @@ struct YMArtistView: View {
         UIDevice.current.userInterfaceIdiom == .pad ? 260 : 190
     }
 
-    private var playButtons: some View {
-        HStack(spacing: 12) {
+    private var isPlayingThisArtist: Bool {
+        player.current.map { $0.artisthash == hash } ?? false
+    }
+
+    // Play / пауза одной круглой кнопкой акцента, рядом shuffle и ⋯.
+    private var actionRow: some View {
+        HStack(spacing: 24) {
             Button {
-                state.player.playAll(songs, source: .none)
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                if isPlayingThisArtist {
+                    player.toggle()
+                } else {
+                    state.player.playAll(songs, source: .artist(hash))
+                }
             } label: {
-                Label("Play", systemImage: "play.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(Color.appAccent, in: Capsule())
+                Image(systemName: isPlayingThisArtist ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 56, height: 56)
+                    .background(Color.appAccent, in: Circle())
             }
             .buttonStyle(.plain)
+            .disabled(songs.isEmpty)
+            .accessibilityLabel(isPlayingThisArtist ? "Pause" : "Play")
 
             Button {
-                state.player.playAll(songs, shuffled: true, source: .none)
+                state.player.playAll(songs, shuffled: true, source: .artist(hash))
             } label: {
                 Image(systemName: "shuffle")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .background(.primary.opacity(0.08), in: Circle())
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .disabled(songs.isEmpty)
+            .accessibilityLabel("Shuffle")
+
+            CollectionActionsMenu(tracks: songs)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var popularSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Popular")
+            Text("Популярные треки")
                 .font(.system(size: 20, weight: .bold))
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
@@ -134,12 +155,14 @@ struct YMArtistView: View {
                 TrackRow(
                     track: track,
                     num: i + 1,
-                    active: state.isCurrentTrack(track)
+                    active: state.isCurrentTrack(track),
+                    showArt: false
                 ) {
-                    state.player.play(track, from: songs, source: .none)
+                    state.player.play(track, from: songs, source: .artist(hash))
                 }
             }
         }
+        .environment(\.trackListContext, .artist(hash))
         .padding(.bottom, 24)
     }
 
@@ -148,7 +171,7 @@ struct YMArtistView: View {
             let page = YMArtistSubtitle.visibleAlbums(albums)
 
             HStack {
-                Text("Albums")
+                Text("Альбомы")
                     .font(.system(size: 20, weight: .bold))
                 Spacer()
                 if page.hasMore {
@@ -163,11 +186,12 @@ struct YMArtistView: View {
                 columns: [GridItem(.adaptive(minimum: 140), spacing: 14)],
                 spacing: 18
             ) {
-                ForEach(page.shown, id: \.id) { album in
+                let shown = page.shown
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, album in
                     NavigationLink(value: album) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Img(url: API.shared.img(album.image), radius: 10)
-                                .aspectRatio(1, contentMode: .fit)
+                            AlbumCover(album: album, size: 160)
+                                .zoomSource("album-\(album.albumhash)")
 
                             Text(album.title)
                                 .font(.footnote.weight(.medium))

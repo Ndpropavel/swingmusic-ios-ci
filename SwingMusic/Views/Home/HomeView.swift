@@ -20,6 +20,10 @@ struct HomeView: View {
 
     private var isLoading: Bool { !didLoad && state.homeSections.isEmpty }
 
+    // Есть ли что показать в блоке выше секций сервера: баннер «Плейлист дня» и «Тренды».
+    // Если ни обложек, ни треков нет (новый сервер, офлайн) — блок не занимает место.
+    private var hasBanner: Bool { !heroes.isEmpty || !state.topTracks.isEmpty }
+
     var body: some View {
         @Bindable var state = state
         NavigationStack(path: $state.homePath) {
@@ -27,30 +31,66 @@ struct HomeView: View {
                 LazyVStack(alignment: .leading, spacing: 28) {
                     if isLoading {
                         skeleton
-                    } else if state.homeSections.isEmpty {
-                        emptyState
                     } else {
+                        // Своё содержимое рисуем сразу, не дожидаясь секций сервера: их загрузка
+                        // раньше прятала весь экран под скелетоном.
+                        banner
+                        if !state.recentPlayed.isEmpty {
+                            recentSection
+                        }
+                        if !state.topTracks.isEmpty {
+                            trendsSection
+                        }
+
                         ForEach(state.homeSections) { serverSection($0) }
+
+                        if state.homeSections.isEmpty && !hasBanner && state.recentPlayed.isEmpty {
+                            emptyState
+                        }
                     }
                     Color.clear.frame(height: 100)
                 }
-                .padding(.top, 12)
+                .padding(.top, 8)
             }
             .squeezeMiniPlayer(state)
             .background { AmbientBackground() }
-            .navigationTitle("Listening Now")
+            // Заголовок «Главная» — самый крупный текст экрана; тулбарная кнопка аватара — справа.
+            .navigationTitle("Главная")
             .refreshable {
-                await state.loadHomeSections()
+                async let sections: Void = state.loadHomeSections()
+                async let feed: Void = state.loadHome()
+                _ = await (sections, feed)
+                heroes = pickHeroes()
             }
             .toolbar {
+                // Аватар ведёт в настройки — как и раньше; сюда же уезжают поиск и фильтр, чтобы
+                // правый край тулбара оставался за ним.
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showSettings = true } label: {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 22))
-                            .foregroundStyle(.primary)
+                        avatar
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Settings")
+                    .accessibilityLabel("Профиль и настройки")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { state.tab = .search } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Поиск")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {} label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Фильтры")
                 }
             }
             .navigationDestination(isPresented: $showSettings) {
@@ -67,8 +107,15 @@ struct HomeView: View {
         }
         .environment(\.zoomNamespace, zoomNS)
         .task {
+            // Секции сервера — первыми: на пустом экране это единственный контент.
             await state.loadHomeSections()
             didLoad = true
+            // Показываем, что есть, а уже загруженное не перезапрашиваем.
+            heroes = pickHeroes()
+            if state.recentPlayed.isEmpty || state.topTracks.isEmpty {
+                await state.loadHome()
+                heroes = pickHeroes()
+            }
         }
     }
 
@@ -86,126 +133,204 @@ struct HomeView: View {
         state.player.play(track, from: queue)
     }
 
-    private var heroCarousel: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 12) {
-                ForEach(heroes) { pick in
-                    heroCard(pick.album, label: pick.label)
-                        .containerRelativeFrame(.horizontal) { length, _ in length - 48 }
-                }
+    // Аватар в тулбаре: фото последнего прослушанного альбома, иначе иконка профиля.
+    private var avatar: some View {
+        ZStack {
+            if let url = state.recentPlayed.first.flatMap({ API.shared.img($0.image, size: "small") }) {
+                Img(url: url, radius: 18)
+            } else {
+                Circle().fill(Color(.tertiarySystemFill))
             }
-            .scrollTargetLayout()
+            Circle()
+                .strokeBorder(.white.opacity(0.18), lineWidth: 1)
         }
-        .scrollTargetBehavior(.viewAligned)
-        .contentMargins(.horizontal, 16, for: .scrollContent)
-        .scrollClipDisabled()
+        .frame(width: 36, height: 36)
+        .overlay(alignment: .bottomTrailing) {
+            if state.recentPlayed.isEmpty {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(.primary)
+            }
+        }
     }
 
-    private func heroCard(_ album: Album, label: String) -> some View {
-        NavigationLink(value: album) {
-            ZStack(alignment: .bottomLeading) {
-                Img(url: API.shared.img(album.image, size: ""), radius: 0)
+    // MARK: - Баннер «Плейлист дня»
 
+    @ViewBuilder
+    private var banner: some View {
+        if let pick = heroes.first {
+            dailyPlaylistBanner(pick)
+                .padding(.horizontal, 16)
+                .overlay(alignment: .bottomTrailing) {
+                    Button {
+                        playAlbum(pick.album)
+                    } label: {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 21, weight: .bold))
+                            .foregroundStyle(Color.appAccent)
+                            .frame(width: 56, height: 56)
+                            .background(Color.white, in: Circle())
+                            .shadow(color: Color.appAccent.opacity(0.45), radius: 14, y: 6)
+                    }
+                    .buttonStyle(PressableCardStyle())
+                    .padding(.trailing, 28)
+                    .padding(.bottom, 24)
+                    .accessibilityLabel("Слушать \(pick.album.title)")
+                }
+        }
+    }
+
+    private func dailyPlaylistBanner(_ pick: HeroPick) -> some View {
+        NavigationLink(value: pick.album) {
+            ZStack(alignment: .bottomLeading) {
+                // Фон макета — фиолетовый градиент. Обложка героя уходит в него справа,
+                // растушёвкой, а не вторым каркасом поверх.
                 LinearGradient(
-                    colors: [.clear, .clear, .black.opacity(0.45), .black.opacity(0.85)],
+                    colors: [
+                        Color(red: 0.62, green: 0.34, blue: 1.00),
+                        Color(red: 0.42, green: 0.18, blue: 0.86),
+                        Color(red: 0.22, green: 0.08, blue: 0.48)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                if let url = API.shared.img(pick.album.image, size: "") {
+                    Img(url: url, radius: 0)
+                        .frame(width: 230, height: 230)
+                        .saturation(1.1)
+                        .opacity(0.9)
+                        .mask {
+                            // Держим верхнюю и правую кромки мягкими, чтобы обложка тонула в градиенте.
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: .white, location: 0.55)
+                                ],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        }
+                        .blendMode(.plusLighter)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .offset(x: 40, y: 24)
+                }
+
+                // Затемнение под текстом, чтобы белое читалось и с обложки.
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.18)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(label.uppercased())
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .kerning(0.8)
-                    Text(album.title)
-                        .font(.system(size: 26, weight: .bold))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("ПЛЕЙЛИСТ ДНЯ")
+                        .font(.system(size: 11, weight: .heavy))
+                        .kerning(1.4)
+                        .foregroundStyle(.white.opacity(0.7))
+                    Text(pick.album.title)
+                        .font(.system(size: 26, weight: .heavy))
                         .foregroundStyle(.white)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                    Text(album.artist)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.75))
+                    Text("\(pick.album.artist) · \(pick.label)")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.78))
                         .lineLimit(1)
                 }
-                .padding(18)
-                .padding(.trailing, 70)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+                .padding(.trailing, 72)
             }
-            .frame(height: 360)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+            .frame(height: 196)
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .shadow(color: Color.appAccent.opacity(0.35), radius: 18, y: 10)
         }
         .buttonStyle(PressableCardStyle())
-        .contextMenu { AlbumMenuItems(album: album) }
-        .overlay(alignment: .bottomTrailing) {
-            heroPlayButton(album)
-                .padding(18)
+        .contextMenu { AlbumMenuItems(album: pick.album) }
+    }
+
+    // MARK: - «Недавно прослушанные»
+
+    private var recentSection: some View {
+        section("Недавно прослушанные", seeAll: .allAlbums) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 16) {
+                    ForEach(Array(state.recentPlayed.prefix(12))) { a in
+                        NavigationLink(value: a) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Img(url: API.shared.img(a.image), radius: 18, blurhash: a.blurhash, placeholderColor: a.color)
+                                    .frame(width: 132, height: 132)
+                                    .shadow(color: .black.opacity(0.45), radius: 10, y: 5)
+                                    .zoomSource("album-\(a.albumhash)")
+                                Text(a.title)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(a.artist)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(width: 132, alignment: .leading)
+                        }
+                        .buttonStyle(PressableCardStyle())
+                        .contextMenu { AlbumMenuItems(album: a) }
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .scrollClipDisabled()
         }
     }
 
-    private func heroPlayButton(_ album: Album) -> some View {
-        Button {
-            playAlbum(album)
-        } label: {
-            Image(systemName: "play.fill")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 46, height: 46)
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.15), lineWidth: 0.5))
-        }
-        .buttonStyle(PressableCardStyle())
-        .accessibilityLabel("Play \(album.title)")
-    }
+    // MARK: - «Тренды»
 
-    @ViewBuilder
-    private func trackMenuItems(_ track: Track) -> some View {
-        Button {
-            AudioPlayer.shared.addLast(track)
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        } label: { Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
-        Button { state.requestedTrackForPlaylist = track } label: { Label("Add to Playlist", systemImage: "text.badge.plus") }
-    }
-
-    private var topSongsChart: some View {
+    private var trendsSection: some View {
         let tracks = Array(state.topTracks.prefix(5))
-        return VStack(spacing: 0) {
-            ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
-                chartRow(rank: i + 1, track: t, queue: state.topTracks)
-                if i < tracks.count - 1 {
-                    Divider().padding(.leading, 116)
+        return section("Тренды", subtitle: "Слушают на этой неделе", seeAll: .favoriteSongs) {
+            VStack(spacing: 0) {
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { i, t in
+                    trendRow(rank: i + 1, track: t, queue: state.topTracks)
+                    if i < tracks.count - 1 {
+                        Divider().padding(.leading, 106)
+                    }
                 }
             }
+            .padding(.vertical, 4)
+            .nativeCard(22)
+            .padding(.horizontal, 16)
         }
-        .padding(.vertical, 4)
-        .nativeCard(20)
-        .padding(.horizontal, 16)
     }
 
-    private func chartRow(rank: Int, track: Track, queue: [Track]) -> some View {
+    private func trendRow(rank: Int, track: Track, queue: [Track]) -> some View {
         let active = state.isCurrentTrack(track)
         return Button {
             playTrack(track, from: queue)
         } label: {
             HStack(spacing: 14) {
                 Text("\(rank)")
-                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(active ? AnyShapeStyle(Color.appAccent) : AnyShapeStyle(.tertiary))
-                    .frame(width: 30, alignment: .center)
+                    .frame(width: 20, alignment: .center)
 
                 ZStack {
-                    AlbumArt(track: track, size: 52)
+                    Img(url: API.shared.img(track.image), radius: 12, blurhash: track.blurhash, placeholderColor: track.color)
+                        .frame(width: 54, height: 54)
                     if active {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .fill(.black.opacity(0.5))
-                            .frame(width: 52, height: 52)
+                            .frame(width: 54, height: 54)
                         NowPlayingIndicator(color: .white)
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title)
-                        .font(.system(size: 16, weight: active ? .semibold : .medium))
+                        .font(.system(size: 15, weight: active ? .semibold : .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .explicitBadge(track.isExplicit)
@@ -217,17 +342,30 @@ struct HomeView: View {
 
                 Spacer(minLength: 8)
 
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundStyle(.quaternary)
+                Image(systemName: active ? "waveform" : "ellipsis")
+                    .font(.system(size: active ? 17 : 16, weight: .semibold))
+                    .foregroundStyle(active ? AnyShapeStyle(Color.appAccent) : AnyShapeStyle(.tertiary))
+                    .frame(width: 22)
+                    .symbolEffect(.variableColor.iterative, isActive: active)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu { trackMenuItems(track) }
-        .accessibilityLabel("Play \(track.title) by \(track.artist), number \(rank)")
+        .accessibilityLabel("Слушать \(track.title), \(track.artist), номер \(rank)")
+    }
+
+    // MARK: - Секции сервера
+
+    @ViewBuilder
+    private func trackMenuItems(_ track: Track) -> some View {
+        Button {
+            AudioPlayer.shared.addLast(track)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        } label: { Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }
+        Button { state.requestedTrackForPlaylist = track } label: { Label("Add to Playlist", systemImage: "text.badge.plus") }
     }
 
     @ViewBuilder
@@ -328,64 +466,7 @@ struct HomeView: View {
         }
     }
 
-    private func albumRail(_ albums: [Album]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 14) {
-                ForEach(albums) { a in
-                    NavigationLink(value: a) { AlbumCard(album: a, size: 150) }
-                        .buttonStyle(PressableCardStyle())
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.viewAligned)
-        .contentMargins(.horizontal, 16, for: .scrollContent)
-        .scrollClipDisabled()
-    }
-
-    private var artistRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 18) {
-                ForEach(state.allArtists.prefix(20)) { a in
-                    NavigationLink(value: a) { ArtistCard(artist: a, size: 96) }
-                        .buttonStyle(PressableCardStyle())
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.viewAligned)
-        .contentMargins(.horizontal, 16, for: .scrollContent)
-        .scrollClipDisabled()
-    }
-
-    private var playlistRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 14) {
-                ForEach(state.allPlaylists) { pl in
-                    NavigationLink(value: pl) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            PlaylistImageGrid(playlist: pl, size: 150)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(pl.name)
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text("\(pl.trackcount) songs")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(width: 150)
-                    }
-                    .buttonStyle(PressableCardStyle())
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.viewAligned)
-        .contentMargins(.horizontal, 16, for: .scrollContent)
-        .scrollClipDisabled()
-    }
+    // MARK: - Заглушки
 
     private var emptyState: some View {
         VStack(spacing: 10) {
@@ -420,17 +501,21 @@ struct HomeView: View {
 
     private var skeleton: some View {
         VStack(alignment: .leading, spacing: 28) {
-            ForEach(0..<3, id: \.self) { _ in
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Color(.secondarySystemBackground))
+                .frame(height: 196)
+                .padding(.horizontal, 16)
+            ForEach(0..<2, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 14) {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(Color(.secondarySystemBackground))
                         .frame(width: 170, height: 22)
                         .padding(.horizontal, 16)
-                    HStack(spacing: 14) {
+                    HStack(spacing: 16) {
                         ForEach(0..<3, id: \.self) { _ in
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
                                 .fill(Color(.secondarySystemBackground))
-                                .frame(width: 150, height: 150)
+                                .frame(width: 132, height: 132)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -440,6 +525,10 @@ struct HomeView: View {
         .redacted(reason: .placeholder)
     }
 
+    // MARK: - Баннер дня
+
+    // Выбор обложки для баннера идёт от того, что пользователь слушал недавно; при молчании
+    // сервера — от свежих альбомов, чтобы баннер не был пустым.
     private func pickHeroes() -> [HeroPick] {
         var picks: [HeroPick] = []
         var used = Set<String>()
@@ -449,10 +538,10 @@ struct HomeView: View {
             picks.append(HeroPick(album: album, label: label))
         }
 
-        add(state.recentPlayed.dropFirst(3).randomElement(), "Forgotten Favorite")
-        add(state.recentAdded.first, "New in Library")
-        add(state.recentPlayed.first, "Jump Back In")
-        add((state.recentPlayed + state.recentAdded).randomElement(), "From Your Library")
+        add(state.recentPlayed.first, "Потому что вы его слушали")
+        add(state.recentAdded.first, "Новое в медиатеке")
+        add(state.recentPlayed.dropFirst().randomElement(), "Вернуться к знакомому")
+        add(state.recentAdded.dropFirst().randomElement(), "Из вашей медиатеки")
         return Array(picks.prefix(4))
     }
 

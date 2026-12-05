@@ -80,6 +80,12 @@ struct FavoritesView: View {
             )
             .disabled(startingPlayback)
             .padding(.top, 4)
+
+            Text(summarySentence)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, 20)
         }
         .frame(maxWidth: .infinity)
     }
@@ -92,6 +98,18 @@ struct FavoritesView: View {
         var parts = ["\(state.favTracksTotal) \(state.favTracksTotal == 1 ? "song" : "songs")"]
         if state.favAlbumsTotal > 0 { parts.append("\(state.favAlbumsTotal) \(state.favAlbumsTotal == 1 ? "album" : "albums")") }
         if state.favArtistsTotal > 0 { parts.append("\(state.favArtistsTotal) \(state.favArtistsTotal == 1 ? "artist" : "artists")") }
+        return parts.joined(separator: " · ")
+    }
+
+    // Сводка словами: «У вас 24 любимых трека · 3 альбома · 2 исполнителя».
+    private var summarySentence: String {
+        var parts = ["У вас " + LibCount.songs(state.favTracksTotal)]
+        if state.favAlbumsTotal > 0 {
+            parts.append("\(state.favAlbumsTotal) " + LibCount.plural(state.favAlbumsTotal, one: "альбом", few: "альбома", many: "альбомов"))
+        }
+        if state.favArtistsTotal > 0 {
+            parts.append("\(state.favArtistsTotal) " + LibCount.plural(state.favArtistsTotal, one: "исполнитель", few: "исполнителя", many: "исполнителей"))
+        }
         return parts.joined(separator: " · ")
     }
 

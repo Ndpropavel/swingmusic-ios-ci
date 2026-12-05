@@ -1,10 +1,12 @@
 import SwiftUI
 
 // Страница альбома в стиле Яндекс Музыки: крупная обложка, под ней название и
-// исполнитель, цветной фон из обложки, строки треков без номеров-кружков.
+// исполнитель, ряд действий (круглая фиолетовая Play, shuffle, download, ⋯)
+// и нумерованные треки с длительностью.
 struct YMAlbumView: View {
     let album: Album
     @Environment(AppState.self) var state
+    @ObservedObject private var player = AudioPlayer.shared
 
     @State private var detail: AlbumDetail?
     @State private var loading = true
@@ -13,6 +15,13 @@ struct YMAlbumView: View {
     private var hash: String { album.albumhash }
     private var info: Album { detail?.info ?? album }
     private var tracks: [Track] { detail?.tracks ?? [] }
+
+    // Что качает кнопка download и что предлагает ⋯: весь альбом одной группой.
+    private var downloadGroup: DownloadManager.DownloadGroup {
+        DownloadManager.DownloadGroup(
+            id: "album:\(hash)", kind: .album, name: info.title,
+            image: info.image, trackHashes: tracks.map(\.trackhash))
+    }
 
     var body: some View {
         // Плотный фон под всем содержимым: без него ImageRenderer снимает белое на белом,
@@ -95,8 +104,7 @@ struct YMAlbumView: View {
                 }
             }
 
-            playButtons
-                .disabled(tracks.isEmpty)
+            actionRow
                 .padding(.top, 2)
         }
         .padding(.horizontal, 20)
@@ -118,31 +126,55 @@ struct YMAlbumView: View {
         )
     }
 
-    private var playButtons: some View {
-        HStack(spacing: 12) {
+    // Play / пауза — одна круглая кнопка цвета акцента, как в макете.
+    private var isPlayingThisAlbum: Bool {
+        player.current?.albumhash == hash
+    }
+
+    private var actionRow: some View {
+        HStack(spacing: 24) {
             Button {
-                state.player.playAll(ordered, source: .album(hash))
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                if isPlayingThisAlbum {
+                    player.toggle()
+                } else {
+                    state.player.playAll(ordered, source: .album(hash))
+                }
             } label: {
-                Label("Play", systemImage: "play.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 11)
-                    .background(Color.appAccent, in: Capsule())
+                Image(systemName: isPlayingThisAlbum ? "pause.fill" : "play.fill")
+                    .font(.system(size: 22, weight: .bold))
                     .foregroundStyle(.white)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 56, height: 56)
+                    .background(Color.appAccent, in: Circle())
             }
             .buttonStyle(.plain)
+            .disabled(tracks.isEmpty)
+            .accessibilityLabel(isPlayingThisAlbum ? "Pause" : "Play")
 
             Button {
                 state.player.playAll(ordered, shuffled: true, source: .album(hash))
             } label: {
                 Image(systemName: "shuffle")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 44, height: 44)
-                    .background(.primary.opacity(0.08), in: Circle())
+                    .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(.primary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .disabled(tracks.isEmpty)
+            .accessibilityLabel("Shuffle")
+
+            CollectionDownloadButton(tracks: ordered, group: downloadGroup)
+                .disabled(tracks.isEmpty)
+
+            CollectionActionsMenu(tracks: ordered, group: downloadGroup)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
+        .frame(maxWidth: .infinity)
     }
 
     private var ordered: [Track] {
@@ -155,9 +187,10 @@ struct YMAlbumView: View {
 
     private var trackList: some View {
         VStack(spacing: 0) {
-            ForEach(Array(ordered.enumerated()), id: \.element.id) { _, track in
+            ForEach(Array(ordered.enumerated()), id: \.element.id) { i, track in
                 TrackRow(
                     track: track,
+                    num: i + 1,
                     active: state.isCurrentTrack(track),
                     showArt: false
                 ) {
@@ -207,5 +240,75 @@ struct YMAlbumView: View {
         guard let (data, _) = try? await Net.session.data(for: req),
               let img = UIImage(data: data) else { return }
         bgImage = img
+    }
+}
+
+// Кнопка download в ряду действий: стрелка вниз, пока альбом не скачан,
+// зелёная галочка — когда скачан, кольцо с прогрессом — пока качается.
+// Состояние считается по группе, поэтому переживает уход с экрана.
+struct CollectionDownloadButton: View {
+    let tracks: [Track]
+    let group: DownloadManager.DownloadGroup
+    var size: CGFloat = 44
+    @ObservedObject private var dm = DownloadManager.shared
+
+    private var savedHashes: [String] {
+        dm.downloadGroups.first { $0.id == group.id }?.trackHashes ?? group.trackHashes
+    }
+
+    private var allDone: Bool {
+        !savedHashes.isEmpty && savedHashes.allSatisfy { dm.downloads[$0] == .completed }
+    }
+
+    private var isActive: Bool {
+        group.trackHashes.contains { hash in
+            switch dm.downloads[hash] {
+            case .downloading, .queued: return true
+            default: return false
+            }
+        }
+    }
+
+    private var progress: Double {
+        let hashes = savedHashes
+        guard !hashes.isEmpty else { return 0 }
+        let done = hashes.reduce(0.0) { acc, hash in
+            switch dm.downloads[hash] {
+            case .completed: acc + 1
+            case .downloading(let p): acc + p
+            default: acc
+            }
+        }
+        return min(1, done / Double(hashes.count))
+    }
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            if allDone {
+                dm.removeGroup(dm.downloadGroups.first { $0.id == group.id } ?? group)
+            } else if !isActive {
+                dm.downloadAll(tracks, group: group)
+            }
+        } label: {
+            ZStack {
+                Image(systemName: allDone ? "checkmark.circle.fill" : "arrow.down.circle")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(allDone ? Color.green : Color.primary)
+                    .contentTransition(.symbolEffect(.replace))
+
+                if isActive {
+                    Circle()
+                        .trim(from: 0, to: max(0.04, progress))
+                        .stroke(Color.appAccent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(7)
+                }
+            }
+            .frame(width: size, height: size)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(allDone ? "Remove download" : isActive ? "Downloading" : "Download")
     }
 }
