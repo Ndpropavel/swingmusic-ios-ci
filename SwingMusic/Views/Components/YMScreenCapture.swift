@@ -42,7 +42,7 @@ enum YMScreenCapture {
         )
         await shoot(
             name: "02-artist",
-            view: YMArtistView(artist: artist, previewDetail: Self.previewArtistDetail(firstAlbum: album, artist: artist))
+            view: YMArtistView(artist: artist, previewDetail: Self.previewArtistDetail(artist: artist))
                 .environment(state)
                 .environment(\.colorScheme, .dark)
         )
@@ -204,8 +204,8 @@ enum YMScreenCapture {
         AlbumDetail(info: sampleAlbum, tracks: sampleTracks)
     }
 
-    static func previewArtistDetail(firstAlbum: Album, artist: Artist) -> ArtistDetail {
-        let json = #"{"artist":{"artisthash":"\#(artist.artisthash)","name":"\#(artist.name)","image":"sample.jpg","trackcount":84,"albumcount":2,"duration":21340},"tracks":[\#(sampleTracksJSON)],"albums":{"albums":[\#(albumJSON(album)),\#(albumJSON(sampleAlbum2))]}}"#
+    static func previewArtistDetail(artist: Artist) -> ArtistDetail {
+        let json = #"{"artist":{"artisthash":"\#(artist.artisthash)","name":"\#(artist.name)","image":"sample.jpg","trackcount":84,"albumcount":2,"duration":21340},"tracks":[\#(sampleTracksJSON)],"albums":{"albums":[\#(albumJSON(sampleAlbum)),\#(albumJSON(sampleAlbum2))]}}"#
         return decode(json)
     }
 
