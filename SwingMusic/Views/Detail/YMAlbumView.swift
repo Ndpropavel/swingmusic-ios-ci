@@ -62,7 +62,9 @@ struct YMAlbumView: View {
                 Color.clear.frame(height: 96)
             }
         }
-        .detailBackground(bgImage, color: info.color)
+        // В снимке (injectedDetail != nil) фон не включаем: onScrollGeometryChange внутри
+        // ImageRenderer ломает раскладку и кадр выходит чёрным. На устройстве всё как было.
+        .modifier(ConditionalDetailBackground(image: bgImage, color: info.color, enabled: injectedDetail == nil))
         .navigationTitle(info.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -322,5 +324,21 @@ struct CollectionDownloadButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(allDone ? "Remove download" : isActive ? "Downloading" : "Download")
+    }
+}
+
+
+// Обёртка, чтобы включать/выключать фон без ветвления в body.
+private struct ConditionalDetailBackground: ViewModifier {
+    let image: UIImage?
+    let color: String?
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.detailBackground(image, color: color)
+        } else {
+            content.background(Color.black.ignoresSafeArea())
+        }
     }
 }
