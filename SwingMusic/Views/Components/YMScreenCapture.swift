@@ -36,13 +36,13 @@ enum YMScreenCapture {
         // Тёмная схема обязательна: без неё фон белый на белом.
         await shoot(
             name: "01-album",
-            view: YMAlbumView(album: album)
+            view: YMAlbumView(album: album, previewDetail: Self.previewAlbumDetail)
                 .environment(state)
                 .environment(\.colorScheme, .dark)
         )
         await shoot(
             name: "02-artist",
-            view: YMArtistView(artist: artist)
+            view: YMArtistView(artist: artist, previewDetail: Self.previewArtistDetail(firstAlbum: album, artist: artist))
                 .environment(state)
                 .environment(\.colorScheme, .dark)
         )
@@ -196,6 +196,27 @@ enum YMScreenCapture {
         (1...6).map { i in
             decode(#"{"trackhash":"t\#(i)","title":"Track \#(i)","album":"Midnight Tapes","albumhash":"sample","duration":204,"filepath":"/x.mp3","image":"sample.jpg","trackno":\#(i),"disc":1,"date":1704067200,"bitrate":320,"artists":[{"name":"Aurora Lane","artisthash":"a1"}],"albumartists":[{"name":"Aurora Lane","artisthash":"a1"}],"artisthashes":["a1"]}"#)
         }
+    }
+
+    // Готовые detail-объекты для снимков: ImageRenderer не запускает .task, поэтому
+    // экраны альбома и артиста получают данные сразу, иначе кадр выходит чёрным.
+    static var previewAlbumDetail: AlbumDetail {
+        AlbumDetail(info: sampleAlbum, tracks: sampleTracks)
+    }
+
+    static func previewArtistDetail(firstAlbum: Album, artist: Artist) -> ArtistDetail {
+        let json = #"{"artist":{"artisthash":"\#(artist.artisthash)","name":"\#(artist.name)","image":"sample.jpg","trackcount":84,"albumcount":2,"duration":21340},"tracks":[\#(sampleTracksJSON)],"albums":{"albums":[\#(albumJSON(album)),\#(albumJSON(sampleAlbum2))]}}"#
+        return decode(json)
+    }
+
+    private static var sampleTracksJSON: String {
+        (1...6).map { i in
+            #"{"trackhash":"t\#(i)","title":"Track \#(i)","album":"Midnight Tapes","albumhash":"sample","duration":204,"filepath":"/x.mp3","image":"sample.jpg","trackno":\#(i),"disc":1,"date":1704067200,"bitrate":320,"artists":[{"name":"Aurora Lane","artisthash":"a1"}],"albumartists":[{"name":"Aurora Lane","artisthash":"a1"}],"artisthashes":["a1"]}"#
+        }.joined(separator: ",")
+    }
+
+    private static func albumJSON(_ a: Album) -> String {
+        #"{"albumhash":"\#(a.albumhash)","title":"\#(a.title)","image":"\#(a.image)","date":1704067200,"duration":2890,"trackcount":12,"albumartists":[{"name":"Aurora Lane","artisthash":"a1"}]}"#
     }
 }
 

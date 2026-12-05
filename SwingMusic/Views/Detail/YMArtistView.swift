@@ -11,6 +11,16 @@ struct YMArtistView: View {
     @State private var loading = true
     @State private var bgImage: UIImage?
 
+    // Для снимков в CI: ImageRenderer не выполняет .task, поэтому данные кладутся снаружи.
+    private let injectedDetail: ArtistDetail?
+
+    init(artist: Artist, previewDetail: ArtistDetail? = nil) {
+        self.artist = artist
+        self.injectedDetail = previewDetail
+        _detail = State(initialValue: previewDetail)
+        _loading = State(initialValue: previewDetail == nil)
+    }
+
     private var hash: String { artist.artisthash }
     private var info: Artist { detail?.artist ?? artist }
     private var songs: [Track] { detail?.tracks ?? [] }
@@ -55,6 +65,8 @@ struct YMArtistView: View {
             }
         }
         .task {
+            // В CI данные уже вложены снаружи — ничего не грузим, чтобы снимок не был пустым.
+            guard injectedDetail == nil else { return }
             async let bg: Void = loadBackground(info.image)
             await load()
             await bg
