@@ -176,13 +176,25 @@ struct Img: View {
         for url in urls {
             var req = URLRequest(url: url)
             if let t = token { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
-            guard let (data, resp) = try? await Net.session.data(for: req) else { continue }
-            if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) { continue }
-            guard let ui = await ImageDecoding.decoded(data) else { continue }
-            Img.cache[url.absoluteString] = ui
-            ImageDiskCache.storeBrowse(data, for: url)
-            withAnimation { img = ui; loading = false }
-            return
+            do {
+                let (data, resp) = try await Net.session.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? -1
+                if !(200...299).contains(code) {
+                    print("🖼 img \(code) \(url.absoluteString)")
+                    continue
+                }
+                guard let ui = await ImageDecoding.decoded(data) else {
+                    print("🖼 decode failed \(url.absoluteString) bytes=\(data.count)")
+                    continue
+                }
+                Img.cache[url.absoluteString] = ui
+                ImageDiskCache.storeBrowse(data, for: url)
+                withAnimation { img = ui; loading = false }
+                return
+            } catch {
+                print("🖼 img error \(error.localizedDescription) \(url.absoluteString)")
+                continue
+            }
         }
         if img == nil, let fallback = cached.preview { img = fallback }
         loading = false

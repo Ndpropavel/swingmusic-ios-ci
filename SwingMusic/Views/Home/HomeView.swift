@@ -48,7 +48,7 @@ struct HomeView: View {
                             emptyState
                         }
                     }
-                    Color.clear.frame(height: 100)
+                    Color.clear.frame(height: 190)
                 }
                 .padding(.top, 8)
             }
@@ -71,6 +71,7 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Профиль и настройки")
+                    .padding(.trailing, 4)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { state.tab = .search } label: {
