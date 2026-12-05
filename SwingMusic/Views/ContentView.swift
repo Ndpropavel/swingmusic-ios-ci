@@ -156,13 +156,37 @@ private struct MiniPlayerItem<Content: View>: View {
     }
 
     private func loadBarImage(_ t: Track?) async {
-        guard let t, let url = API.shared.img(t.image, size: "small") else { barImage = nil; return }
+        guard let t, !t.image.isEmpty, let url = API.shared.img(t.image, size: "small") else {
+            // Без картинки LNPopupUI оставляет пустую дырку и текст прижимается к краю —
+            // рисуем нейтральную ноту, чтобы лейаут бара не разъезжался.
+            barImage = Self.placeholderArtwork
+            return
+        }
         var req = URLRequest(url: url)
         if let tk = API.shared.token { req.setValue("Bearer \(tk)", forHTTPHeaderField: "Authorization") }
         if let (data, _) = try? await Net.session.data(for: req), let ui = UIImage(data: data) {
             barImage = Image(uiImage: ui)
+        } else {
+            barImage = Self.placeholderArtwork
         }
     }
+
+    // Квадрат с нотой вместо отсутствующей обложки в мини-плеере.
+    private static let placeholderArtwork: Image = {
+        let size = CGSize(width: 64, height: 64)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let ui = renderer.image { ctx in
+            UIColor(white: 1, alpha: 0.08).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            let cfg = UIImage.SymbolConfiguration(pointSize: 26, weight: .medium)
+            if let note = UIImage(systemName: "music.note", withConfiguration: cfg)?
+                .withTintColor(.white.withAlphaComponent(0.45), renderingMode: .alwaysOriginal) {
+                let o = CGPoint(x: (size.width - note.size.width) / 2, y: (size.height - note.size.height) / 2)
+                note.draw(at: o)
+            }
+        }
+        return Image(uiImage: ui)
+    }()
 }
 
 // On iOS 26 the tab bar and the mini player float with gaps around them, and the mini player's bar

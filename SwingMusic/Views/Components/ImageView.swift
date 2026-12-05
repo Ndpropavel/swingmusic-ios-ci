@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 enum ImageDiskCache {
     private static let browseDir: URL = {
@@ -75,7 +76,17 @@ final class ImageMemoryCache: @unchecked Sendable {
 // first drawn, which happened on the main thread mid-scroll and made lists stutter.
 enum ImageDecoding {
     static func decoded(_ data: Data) async -> UIImage? {
-        await Task.detached(priority: .userInitiated) { UIImage(data: data).map(prepared) }.value
+        await Task.detached(priority: .userInitiated) { decodeSync(data) }.value
+    }
+
+    // UIImage(data:) на webp из серверного кэша иногда возвращает nil (ленивое декодирование
+    // падает на нестандартном webp). ImageIO декодирует надёжнее — пробуем его вторым шагом.
+    static func decodeSync(_ data: Data) -> UIImage? {
+        if let ui = UIImage(data: data) { return prepared(ui) }
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(src) > 0,
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        return prepared(UIImage(cgImage: cg))
     }
 
     static func cached(_ urls: [URL]) async -> (exact: UIImage?, preview: UIImage?) {

@@ -175,6 +175,7 @@ struct LibraryView: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 36)
+                    .padding(.bottom, 60)
             } else {
                 let others = state.allPlaylists.filter { !$0.pinned }
                 let pinned = state.allPlaylists.filter { $0.pinned }
@@ -403,14 +404,11 @@ struct LibTabBar: View {
                             Text(item.title)
                                 .font(.system(size: 15, weight: selection == item ? .semibold : .medium))
                                 .foregroundStyle(selection == item ? Color.primary : Color.secondary)
-                            ZStack {
-                                Color.clear.frame(height: 3)
-                                if selection == item {
-                                    Capsule()
-                                        .fill(Color.appAccent)
-                                        .matchedGeometryEffect(id: "libTabUnderline", in: ns)
-                                }
-                            }
+                            // Подчёркивание: без matchedGeometryEffect — при первом рендере
+                            // капсула получала размер всей строки и превращалась в овал на пол-экрана.
+                            Capsule()
+                                .fill(selection == item ? Color.appAccent : Color.clear)
+                                .frame(height: 3)
                         }
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
