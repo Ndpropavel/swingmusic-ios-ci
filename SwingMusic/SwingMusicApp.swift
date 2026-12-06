@@ -7,6 +7,7 @@ struct SwingMusicApp: App {
     @Environment(\.scenePhase) private var scenePhase
     // Показывать онбординг: только при первом запуске, в DEBUG-снимках CI — никогда.
     @State private var showOnboarding = OnboardingView.shouldShow()
+    @State private var showWelcome = false
 
     @MainActor
     private func reloadAfterServerSwitch() async {
@@ -22,16 +23,25 @@ struct SwingMusicApp: App {
         WindowGroup {
             Group {
                 // Онбординг — только до логина и только один раз (флаг onboardingDone).
-                // После завершения онбординга идём к LoginView: authed на первом запуске false.
+                // После онбординга -> Welcome (сплэш) -> конфиг сервера -> логин.
                 if showOnboarding {
                     OnboardingView {
-                        withAnimation(.easeInOut(duration: 0.25)) { showOnboarding = false }
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            showOnboarding = false
+                            showWelcome = true
+                        }
                     }
+                    .transition(.opacity)
+                } else if showWelcome {
+                    WelcomeView(
+                        onStart: { showWelcome = false },
+                        onSignIn: { showWelcome = false }
+                    )
                     .transition(.opacity)
                 } else if state.authed {
                     ContentView()
                 } else {
-                    LoginView()
+                    ServerConfigView()
                 }
             }
             .environment(state)

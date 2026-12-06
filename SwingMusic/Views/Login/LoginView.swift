@@ -4,9 +4,9 @@ import AVFoundation
 
 private let logger = Logger(subsystem: "com.swingmusic.app", category: "LoginView")
 
-struct LoginView: View {
+struct ServerConfigView: View {
     @Environment(AppState.self) var state
-    @State private var server = UserDefaults.standard.string(forKey: "server") ?? ""
+    @State private var server = UserDefaults.standard.string(forKey: "server") ?? "https://navidrome.home-server.nloverx.dev"
     @State private var user = ""
     @State private var pass = ""
     @State private var loading = false
@@ -40,7 +40,7 @@ struct LoginView: View {
                 }
 
                 Section("Server") {
-                    TextField("https://music.example.com", text: $server)
+                    TextField("https://navidrome.home-server.nloverx.dev", text: $server)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -62,7 +62,7 @@ struct LoginView: View {
                             if loading {
                                 ProgressView().tint(.white)
                             } else {
-                                Text("Sign In")
+                                Text("Войти")
                                     .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(.white)
                             }
@@ -113,7 +113,7 @@ struct LoginView: View {
                     }
                 }
             }
-            .navigationTitle("Sign In")
+            .navigationTitle("Вход")
             .navigationBarTitleDisplayMode(.inline)
             .alert("Connection Error", isPresented: Binding(
                 get: { error != nil },
@@ -210,10 +210,10 @@ struct LoginView: View {
     }
 }
 
-private struct BlueLiquidGlassBackground: ViewModifier {
+private struct PurpleLiquidGlassBackground: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.tint(.blue), in: Capsule(style: .continuous))
+            content.glassEffect(.regular.tint(Color.appAccent), in: Capsule(style: .continuous))
         } else {
             content
                 .background(Color.blue, in: Capsule(style: .continuous))
