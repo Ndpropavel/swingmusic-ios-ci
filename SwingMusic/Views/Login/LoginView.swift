@@ -72,7 +72,7 @@ struct ServerConfigView: View {
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity)
                         .contentShape(Capsule(style: .continuous))
-                        .modifier(BlueLiquidGlassBackground())
+                        .modifier(PurpleLiquidGlassBackground())
                     }
                     .buttonStyle(.plain)
                     .disabled(loading)
