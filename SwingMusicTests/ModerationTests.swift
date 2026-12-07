@@ -1,6 +1,6 @@
 import Testing
 import Foundation
-@testable import SwingMusic
+@testable import Swing_Music_Client
 
 /// Complaint/ban-appeal models and request bodies (server: src/swingmusic/api/moderation.py).
 struct ModerationTests {
