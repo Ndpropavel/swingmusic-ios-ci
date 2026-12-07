@@ -39,6 +39,8 @@ final class AppState {
     }
     var tab: Tab = .home
     var accent: Color = .white
+    /// Why the login screen is showing, e.g. the server rejected the saved session.
+    var authNotice: String?
 
     var recentAdded: [Album] = []
     var recentPlayed: [Album] = []
@@ -130,6 +132,10 @@ final class AppState {
             .sink { [weak self] _ in self?.keyboardVisible = false }
             .store(in: &bag)
         authed = API.shared.authed
+        NotificationCenter.default.publisher(for: .apiDidLoseAuthorization)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.sessionExpired() }
+            .store(in: &bag)
         player.$current
             .removeDuplicates()
             .sink { [weak self] t in
@@ -151,21 +157,26 @@ final class AppState {
             throw error
         }
         Log.info("auth", "Logged in to \(API.shared.base)")
-        authed = true
-        Task { await loadHome() }
+        signedIn()
     }
 
     func loginWithToken(server: String, token: String) async throws {
-        API.shared.base = API.shared.normalizedServer(server)
+        let (base, _) = try await API.shared.probeServer(server)
+        API.shared.base = base
         API.shared.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let _ = try await API.shared.recentlyAdded(1)
-        authed = true
-        Task { await loadHome() }
+        API.shared.refreshToken = nil
+        // Proves the token; a rejected one ends in .unauthorized.
+        _ = try await API.shared.recentlyAdded(1)
+        signedIn()
     }
 
     func loginWithPairingCode(server: String, code: String) async throws {
         try await API.shared.loginWithPairingCode(server: server, code: code)
+        signedIn()
+    }
+
+    private func signedIn() {
+        authNotice = nil
         authed = true
         Task { await loadHome() }
     }
@@ -173,6 +184,16 @@ final class AppState {
     func logout() {
         API.shared.logout()
         authed = false
+        Task { await ActivityManager.shared.end() }
+    }
+
+    /// The server refused the session and a token refresh didn't help: back to the login screen.
+    func sessionExpired() {
+        guard authed else { return }
+        Log.info("auth", "Session expired — back to login")
+        authNotice = APIError.unauthorized.errorDescription
+        authed = false
+        player.pauseIfPlaying()
         Task { await ActivityManager.shared.end() }
     }
 

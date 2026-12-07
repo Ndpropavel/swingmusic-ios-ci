@@ -471,6 +471,12 @@ final class AudioPlayer: ObservableObject {
         load(queue[index])
     }
 
+    /// Pauses without touching a player that is already paused (toggle() would start it).
+    func pauseIfPlaying() {
+        guard playing else { return }
+        toggle()
+    }
+
     func toggle() {
         guard player != nil else {
             if let t = current { load(t); return }

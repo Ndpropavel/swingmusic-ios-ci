@@ -4,16 +4,31 @@ import AVFoundation
 
 private let logger = Logger(subsystem: "com.swingmusic.app", category: "LoginView")
 
+/// Server address + sign-in. The address is checked against GET /onboarding-data before signing in.
 struct ServerConfigView: View {
+    enum ProbeState: Equatable {
+        case unknown
+        case checking
+        case reachable(ServerProbe)
+        case failed(String)
+    }
+
     @Environment(AppState.self) var state
-    @State private var server = UserDefaults.standard.string(forKey: "server") ?? "https://navidrome.home-server.nloverx.dev"
+    @State private var server = API.shared.isServerConfigured ? API.shared.base : ""
     @State private var user = ""
     @State private var pass = ""
     @State private var loading = false
     @State private var error: String?
     @State private var tlsHint = false
+    @State private var probe: ProbeState = .unknown
     @AppStorage(Net.allowInsecureTLSKey) private var allowInsecureTLS = false
     @State private var showScanner = false
+    @FocusState private var focus: Field?
+
+    private enum Field { case server, user, pass }
+
+    private var trimmedServer: String { server.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canSignIn: Bool { !loading && !trimmedServer.isEmpty && !user.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -26,7 +41,8 @@ struct ServerConfigView: View {
                                 .resizable()
                                 .scaledToFit()
                                 .frame(width: 72, height: 72)
-                            Text("Swing Music")
+                                .accessibilityHidden(true)
+                            Text(verbatim: "Swing Music")
                                 .font(.title2.weight(.semibold))
                             Text("Sign in to your server")
                                 .font(.subheadline)
@@ -39,18 +55,67 @@ struct ServerConfigView: View {
                     .listRowInsets(EdgeInsets())
                 }
 
-                Section("Server") {
-                    TextField("https://navidrome.home-server.nloverx.dev", text: $server)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                if let notice = state.authNotice {
+                    Section {
+                        Label(notice, systemImage: "lock.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.orange)
+                    }
+                }
+
+                Section {
+                    TextField(text: $server, prompt: Text(verbatim: "http://192.168.1.10:1970")) {
+                        Text("Server address")
+                    }
+                    .keyboardType(.URL)
+                    .textContentType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .focused($focus, equals: .server)
+                    .submitLabel(.next)
+                    .onSubmit {
+                        focus = .user
+                        Task { await checkServer() }
+                    }
+                    .onChange(of: server) { _, _ in
+                        if probe != .checking { probe = .unknown }
+                    }
+
+                    Button {
+                        Task { await checkServer() }
+                    } label: {
+                        HStack {
+                            Text("Check Connection")
+                            Spacer()
+                            probeBadge
+                        }
+                    }
+                    .disabled(trimmedServer.isEmpty || probe == .checking)
+
+                    if let detail = probeDetail {
+                        Text(detail)
+                            .font(.footnote)
+                            .foregroundStyle(probeIsFailure ? Color.red : Color.secondary)
+                    }
+                } header: {
+                    Text("Server")
+                } footer: {
+                    Text("The address of your Swing Music server. It listens on port 1970 unless you changed it.")
                 }
 
                 Section("Account") {
-                    TextField("Username", text: $user)
+                    TextField(text: $user, prompt: Text("Username")) { Text("Username") }
+                        .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("Password", text: $pass)
+                        .focused($focus, equals: .user)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .pass }
+                    SecureField(text: $pass, prompt: Text("Password")) { Text("Password") }
+                        .textContentType(.password)
+                        .focused($focus, equals: .pass)
+                        .submitLabel(.go)
+                        .onSubmit { Task { await go() } }
                 }
 
                 Section {
@@ -62,7 +127,7 @@ struct ServerConfigView: View {
                             if loading {
                                 ProgressView().tint(.white)
                             } else {
-                                Text("Войти")
+                                Text("Sign In")
                                     .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(.white)
                             }
@@ -75,14 +140,17 @@ struct ServerConfigView: View {
                         .modifier(PurpleLiquidGlassBackground())
                     }
                     .buttonStyle(.plain)
-                    .disabled(loading)
+                    .disabled(!canSignIn)
+                    .opacity(canSignIn || loading ? 1 : 0.5)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                    .accessibilityLabel(Text("Sign In"))
 
                     if let error {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
+                                .accessibilityHidden(true)
                             Text(error)
                                 .font(.system(size: 14))
                                 .foregroundStyle(.secondary)
@@ -111,18 +179,12 @@ struct ServerConfigView: View {
                     } label: {
                         Label("Scan QR Code", systemImage: "qrcode.viewfinder")
                     }
+                } footer: {
+                    Text("In the web app: Settings → Pair device.")
                 }
             }
-            .navigationTitle("Вход")
+            .navigationTitle(Text("Sign In"))
             .navigationBarTitleDisplayMode(.inline)
-            .alert("Connection Error", isPresented: Binding(
-                get: { error != nil },
-                set: { _ in error = nil }
-            )) {
-                Button("OK", role: .cancel) { }
-            } message: {
-                Text(error ?? "Unknown error occurred")
-            }
             .sheet(isPresented: $showScanner) {
                 QRScannerSheet { payload in
                     Task { await handleQR(payload) }
@@ -131,27 +193,87 @@ struct ServerConfigView: View {
         }
     }
 
+    @ViewBuilder
+    private var probeBadge: some View {
+        switch probe {
+        case .unknown:
+            EmptyView()
+        case .checking:
+            ProgressView()
+        case .reachable:
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+                .accessibilityLabel(Text("Server reachable"))
+        case .failed:
+            Image(systemName: "xmark.circle.fill")
+                .foregroundStyle(.red)
+                .accessibilityLabel(Text("Server not reachable"))
+        }
+    }
+
+    private var probeIsFailure: Bool {
+        if case .failed = probe { return true }
+        return false
+    }
+
+    private var probeDetail: String? {
+        switch probe {
+        case .unknown, .checking:
+            return nil
+        case .reachable(let info):
+            if info.onboardingComplete == false || info.adminExists == false {
+                return String(localized: "login.notSetUp", defaultValue: "The server is reachable but not set up yet. Finish the setup in its web interface first.")
+            }
+            return String(localized: "login.reachable", defaultValue: "Connected to \(API.shared.base).")
+        case .failed(let message):
+            return message
+        }
+    }
+
+    /// GET /onboarding-data over https and http; remembers the form that answered.
+    @discardableResult
+    private func checkServer() async -> Bool {
+        guard !trimmedServer.isEmpty else { return false }
+        probe = .checking
+        do {
+            let (base, info) = try await API.shared.probeServer(trimmedServer)
+            API.shared.base = base
+            server = base
+            probe = .reachable(info)
+            tlsHint = false
+            return true
+        } catch {
+            probe = .failed(error.localizedDescription)
+            if Self.looksLikeTLSFailure(error) { tlsHint = true }
+            return false
+        }
+    }
+
     private func go() async {
-        let trimmed = server.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            withAnimation { error = "Please enter your server address." }
+        guard canSignIn else {
+            if trimmedServer.isEmpty {
+                withAnimation { error = String(localized: "login.enterServer", defaultValue: "Please enter your server address.") }
+            }
             return
         }
         loading = true
         error = nil
+        defer { loading = false }
         do {
-            try await state.login(server: trimmed, user: user, pass: pass)
+            try await state.login(server: trimmedServer, user: user.trimmingCharacters(in: .whitespaces), pass: pass)
+            pass = ""
         } catch {
             withAnimation {
                 self.error = error.localizedDescription
                 if Self.looksLikeTLSFailure(error) { tlsHint = true }
             }
         }
-        loading = false
     }
 
     private static func looksLikeTLSFailure(_ error: Error) -> Bool {
-        let ns = error as NSError
+        var underlying: Error = error
+        if case APIError.network(let e) = error { underlying = e }
+        let ns = underlying as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorSecureConnectionFailed,
@@ -159,40 +281,42 @@ struct ServerConfigView: View {
                  NSURLErrorServerCertificateHasBadDate,
                  NSURLErrorServerCertificateHasUnknownRoot,
                  NSURLErrorServerCertificateNotYetValid,
-                 NSURLErrorClientCertificateRejected,
-                 NSURLErrorCannotLoadFromNetwork:
+                 NSURLErrorClientCertificateRejected:
                 return true
             default: break
             }
         }
-        let m = error.localizedDescription.lowercased()
-        return m.contains("tls") || m.contains("ssl") || m.contains("certificate") || m.contains("secure connection")
+        return false
     }
 
     private func handleQR(_ payload: String) async {
         showScanner = false
         loading = true
         error = nil
+        defer { loading = false }
 
-        if let auth = parseQRPayload(payload) {
-            do {
-                if let code = auth.code {
-                    try await state.loginWithPairingCode(server: auth.server, code: code)
-                } else if let token = auth.token {
-                    try await state.loginWithToken(server: auth.server, token: token)
-                } else if let user = auth.user, let pass = auth.pass {
-                    try await state.login(server: auth.server, user: user, pass: pass)
-                }
-            } catch {
-                self.error = error.localizedDescription
-            }
-        } else {
-            error = "Invalid QR code format. Please ensure it follows SwingMusic's standard."
+        guard let auth = Self.parseQRPayload(payload), !auth.server.isEmpty else {
+            error = String(localized: "login.badQR", defaultValue: "This QR code is not a Swing Music pairing code.")
+            return
         }
-        loading = false
+        server = auth.server
+        do {
+            if let code = auth.code {
+                try await state.loginWithPairingCode(server: auth.server, code: code)
+            } else if let token = auth.token {
+                try await state.loginWithToken(server: auth.server, token: token)
+            } else if let user = auth.user, let pass = auth.pass {
+                try await state.login(server: auth.server, user: user, pass: pass)
+            } else {
+                error = String(localized: "login.badQR", defaultValue: "This QR code is not a Swing Music pairing code.")
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
-    private func parseQRPayload(_ payload: String) -> QRAuthPayload? {
+    /// The web client's pairing QR is "<server> <code>"; JSON and URL forms are accepted too.
+    static func parseQRPayload(_ payload: String) -> QRAuthPayload? {
         let text = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = text.components(separatedBy: " ")
         if parts.count == 2, parts[0].contains("://") {
@@ -200,11 +324,12 @@ struct ServerConfigView: View {
         }
         if let data = text.data(using: .utf8), let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let server = (json["server"] as? String) ?? (json["base"] as? String)
-            return QRAuthPayload(server: server ?? "", token: json["token"] as? String, user: json["username"] as? String, pass: json["password"] as? String, code: nil)
+            return QRAuthPayload(server: server ?? "", token: json["token"] as? String, user: json["username"] as? String, pass: json["password"] as? String, code: json["code"] as? String)
         }
-        if let c = URLComponents(string: text) {
-            let q = Dictionary(uniqueKeysWithValues: (c.queryItems ?? []).map { ($0.name.lowercased(), $0.value ?? "") })
-            if let s = q["server"] { return QRAuthPayload(server: s, token: q["token"], user: q["username"], pass: q["password"], code: nil) }
+        if let c = URLComponents(string: text), let items = c.queryItems {
+            var q: [String: String] = [:]
+            for item in items { q[item.name.lowercased()] = item.value ?? "" }
+            if let s = q["server"] { return QRAuthPayload(server: s, token: q["token"], user: q["username"], pass: q["password"], code: q["code"]) }
         }
         return nil
     }
@@ -225,7 +350,7 @@ private struct PurpleLiquidGlassBackground: ViewModifier {
     }
 }
 
-private struct QRAuthPayload {
+struct QRAuthPayload: Equatable {
     let server: String
     let token: String?
     let user: String?
