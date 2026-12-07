@@ -103,6 +103,7 @@ struct YMPlayerBar: View {
                 Image(systemName: "backward.fill").font(.system(size: 15))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text("Previous"))
 
             Button { player.toggle() } label: {
                 Image(systemName: player.playing ? "pause.fill" : "play.fill")
@@ -110,11 +111,13 @@ struct YMPlayerBar: View {
                     .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(player.playing ? Text("Pause") : Text("Play"))
 
             Button { player.next() } label: {
                 Image(systemName: "forward.fill").font(.system(size: 15))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text("Next"))
         }
         .foregroundStyle(.primary)
     }

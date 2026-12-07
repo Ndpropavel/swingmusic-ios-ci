@@ -254,6 +254,7 @@ struct YMNowPlayingView: View {
                 Image(systemName: "backward.fill").font(.system(size: 24))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text("Previous"))
 
             Spacer(minLength: 12)
 
@@ -265,6 +266,7 @@ struct YMNowPlayingView: View {
                     .foregroundStyle(.black)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(shownPlaying ? Text("Pause") : Text("Play"))
 
             Spacer(minLength: 12)
 
@@ -272,6 +274,7 @@ struct YMNowPlayingView: View {
                 Image(systemName: "forward.fill").font(.system(size: 24))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text("Next"))
 
             Spacer(minLength: 12)
 

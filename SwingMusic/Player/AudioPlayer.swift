@@ -157,6 +157,7 @@ final class AudioPlayer: ObservableObject {
         remote()
         setupWidgetCommandPolling()
         observeInterruptions()
+        observeRouteChanges()
         restoreQueue()
         setupQueuePersistence()
         recoverSession()
@@ -219,6 +220,30 @@ final class AudioPlayer: ObservableObject {
         source = PlaySource(token: snap.source ?? "")
         current = snap.queue[snap.index]
         total = Double(snap.queue[snap.index].duration)
+        // Shown in the UI now, applied once the track is loaded (first play).
+        if let t = Self.resumePosition(snap.time, duration: total) {
+            pendingResume = (snap.queue[snap.index].trackhash, t)
+            time = t
+        }
+        updateNowPlaying()
+    }
+
+    /// Where to pick up a restored track: nothing near the start or the very end.
+    nonisolated static func resumePosition(_ saved: Double, duration: Double) -> Double? {
+        guard saved.isFinite, saved >= 5 else { return nil }
+        if duration > 0, saved >= duration - 5 { return nil }
+        return saved
+    }
+
+    /// The restored track and where it was. Dropped as soon as any track starts.
+    private var pendingResume: (trackhash: String, time: Double)?
+
+    private func applyPendingResume(for track: Track) {
+        guard let pending = pendingResume else { return }
+        pendingResume = nil
+        guard pending.trackhash == track.trackhash, current == track else { return }
+        seek(pending.time)
+        updateNowPlaying()
     }
 
     private func observeInterruptions() {
@@ -249,20 +274,37 @@ final class AudioPlayer: ObservableObject {
         case .ended:
             let options = (info[AVAudioSessionInterruptionOptionKey] as? UInt)
                 .flatMap { AVAudioSession.InterruptionOptions(rawValue: $0) }
-            if wasPlayingBeforeInterruption {
+            // After a call iOS sets shouldResume; after e.g. another app taking over playback it
+            // doesn't, and resuming then would talk over that app.
+            if Self.shouldResume(afterInterruptionWith: options, wasPlaying: wasPlayingBeforeInterruption) {
                 try? AVAudioSession.sharedInstance().setActive(true)
-                if options?.contains(.shouldResume) == true || wasPlayingBeforeInterruption {
-                    Task {
-                        try? await Task.sleep(nanoseconds: 300_000_000)
-                        player?.play()
-                        playing = true
-                        updateNowPlaying()
-                    }
+                Task {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    player?.play()
+                    playing = true
+                    updateNowPlaying()
                 }
             }
             wasPlayingBeforeInterruption = false
         @unknown default:
             break
+        }
+    }
+
+    nonisolated static func shouldResume(afterInterruptionWith options: AVAudioSession.InterruptionOptions?, wasPlaying: Bool) -> Bool {
+        wasPlaying && options?.contains(.shouldResume) == true
+    }
+
+    /// Headphones unplugged / Bluetooth gone: pause, as Apple's players do.
+    private func observeRouteChanges() {
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            guard raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:)) == .oldDeviceUnavailable else { return }
+            Task { @MainActor [weak self] in self?.pauseIfPlaying() }
         }
     }
 
@@ -475,6 +517,12 @@ final class AudioPlayer: ObservableObject {
     func pauseIfPlaying() {
         guard playing else { return }
         toggle()
+        persistQueue()
+    }
+
+    func resumeIfPaused() {
+        guard !playing else { return }
+        toggle()
     }
 
     func toggle() {
@@ -610,6 +658,7 @@ final class AudioPlayer: ObservableObject {
             updateArtwork(track)
             setupCrossfadeObserver()
             automixDidStart(track)
+            applyPendingResume(for: track)
             await ActivityManager.shared.start(track: track, accentHex: "#FF375F")
             return
         }
@@ -680,6 +729,7 @@ final class AudioPlayer: ObservableObject {
         updateArtwork(track)
         setupCrossfadeObserver()
         automixDidStart(track)
+        applyPendingResume(for: track)
         Task { await ActivityManager.shared.start(track: track, accentHex: "#FF375F") }
     }
 
@@ -999,8 +1049,11 @@ final class AudioPlayer: ObservableObject {
 
     private func remote() {
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
-        c.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
+        // play and pause used to both toggle, so "pause" on a paused player started it.
+        c.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.resumeIfPaused() }; return .success }
+        c.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.pauseIfPlaying() }; return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }
+        c.stopCommand.addTarget { [weak self] _ in Task { @MainActor in self?.pauseIfPlaying() }; return .success }
         c.nextTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.next() }; return .success }
         c.previousTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.prev() }; return .success }
         c.changePlaybackPositionCommand.addTarget { [weak self] e in

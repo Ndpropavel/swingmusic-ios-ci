@@ -139,12 +139,14 @@ private struct MiniPlayerItem<Content: View>: View {
                     } label: {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     }
+                    .accessibilityLabel(isPlaying ? Text("Pause") : Text("Play"))
                     if popupBarPlacement != .inline {
                         Button {
                             player.next()
                         } label: {
                             Image(systemName: "forward.fill")
                         }
+                        .accessibilityLabel(Text("Next"))
                     }
                 }
             }
