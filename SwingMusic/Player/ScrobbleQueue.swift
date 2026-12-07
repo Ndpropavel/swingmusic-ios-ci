@@ -52,7 +52,7 @@ final class ScrobbleQueue {
     nonisolated static func outcome(of error: Error?) -> Outcome {
         guard let error else { return .sent }
         switch error {
-        case APIError.server(let code) where (400..<500).contains(code) && code != 408 && code != 429:
+        case APIError.server(let code, _) where (400..<500).contains(code) && code != 408 && code != 429:
             return .dropped
         case APIError.decode:
             // The server answered with success; only its body was unexpected.
