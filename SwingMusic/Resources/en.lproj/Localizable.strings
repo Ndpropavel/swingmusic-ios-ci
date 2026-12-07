@@ -1,5 +1,16 @@
 /* Generated from the app's String(localized:) keys and SwiftUI literals. */
 
+"account.emailTaken" = "This e-mail is already registered.";
+"account.failed" = "The server refused the request.";
+"account.invalidCredentials" = "Wrong e-mail or password.";
+"account.invalidEmail" = "This doesn't look like an e-mail address.";
+"account.passwordMismatch" = "The passwords don't match.";
+"account.registrationClosed" = "Registration is closed on this server.";
+"account.reservedUsername" = "This user name is reserved.";
+"account.throttled" = "Too many attempts. Try again in a few minutes.";
+"account.unsupported" = "This server doesn't support e-mail accounts yet. Sign in with your user name.";
+"account.usernameTaken" = "This user name is taken.";
+"account.weakPassword" = "The password must be 8 to 256 characters long.";
 "drop.count.done" = "%lld added";
 "drop.count.failed" = "%lld failed";
 "drop.count.skipped" = "%lld skipped";

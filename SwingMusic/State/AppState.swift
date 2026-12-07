@@ -160,6 +160,28 @@ final class AppState {
         signedIn()
     }
 
+    func loginWithEmail(server: String, email: String, pass: String) async throws {
+        do {
+            try await API.shared.loginWithEmail(server: server, email: email, pass: pass)
+        } catch {
+            Log.error("auth", "E-mail login failed for \(server): \(error.localizedDescription)")
+            throw error
+        }
+        Log.info("auth", "Logged in to \(API.shared.base) with e-mail")
+        signedIn()
+    }
+
+    func register(server: String, email: String, username: String, pass: String) async throws {
+        do {
+            try await API.shared.register(server: server, email: email, username: username, pass: pass)
+        } catch {
+            Log.error("auth", "Registration failed for \(server): \(error.localizedDescription)")
+            throw error
+        }
+        Log.info("auth", "Registered on \(API.shared.base)")
+        signedIn()
+    }
+
     func loginWithToken(server: String, token: String) async throws {
         let (base, _) = try await API.shared.probeServer(server)
         API.shared.base = base

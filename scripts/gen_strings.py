@@ -5,6 +5,17 @@ root = sys.argv[1]
 
 # dotted keys: key -> (en, ru); formats: Int -> %lld, String -> %@
 keyed = {
+ "account.emailTaken": ("This e-mail is already registered.", "Этот e-mail уже зарегистрирован."),
+ "account.failed": ("The server refused the request.", "Сервер отклонил запрос."),
+ "account.invalidCredentials": ("Wrong e-mail or password.", "Неверный e-mail или пароль."),
+ "account.invalidEmail": ("This doesn't look like an e-mail address.", "Это не похоже на адрес электронной почты."),
+ "account.passwordMismatch": ("The passwords don't match.", "Пароли не совпадают."),
+ "account.registrationClosed": ("Registration is closed on this server.", "Регистрация на этом сервере закрыта."),
+ "account.reservedUsername": ("This user name is reserved.", "Это имя пользователя зарезервировано."),
+ "account.throttled": ("Too many attempts. Try again in a few minutes.", "Слишком много попыток. Повторите через несколько минут."),
+ "account.unsupported": ("This server doesn't support e-mail accounts yet. Sign in with your user name.", "Этот сервер пока не поддерживает вход по e-mail. Войдите по имени пользователя."),
+ "account.usernameTaken": ("This user name is taken.", "Это имя пользователя уже занято."),
+ "account.weakPassword": ("The password must be 8 to 256 characters long.", "Пароль должен быть длиной от 8 до 256 символов."),
  "drop.count.done": ("%lld added", "добавлено: %lld"),
  "drop.count.failed": ("%lld failed", "ошибок: %lld"),
  "drop.count.skipped": ("%lld skipped", "пропущено: %lld"),
@@ -142,6 +153,12 @@ literal = {
  "Version": "Версия",
  "Your server's certificate isn't trusted by iOS (e.g. mkcert or your own CA). Enabling this trusts it for this server only — then tap Sign In again.": "iOS не доверяет сертификату сервера (например, mkcert или свой CA). Включите, чтобы доверять ему только для этого сервера, и нажмите «Войти» снова.",
  "Home": "Главная",
+ "At least 8 characters. The first account on a new server becomes its administrator.": "Не короче 8 символов. Первый аккаунт на новом сервере становится администратором.",
+ "Create Account": "Создать аккаунт",
+ "E-mail": "E-mail",
+ "Repeat Password": "Повторите пароль",
+ "Username (optional)": "Имя пользователя (необязательно)",
+ "Username or e-mail": "Имя пользователя или e-mail",
  "Search": "Поиск",
  "Favorites": "Избранное",
 }

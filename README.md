@@ -65,7 +65,7 @@ More features will be implemented in the future.
 
 ### How to use
 
-Install the app via [TestFlight](https://testflight.apple.com/join/68bWKBss). When you launch the app, enter your server address (e.g. `http://192.168.1.10:1970`), tap **Check Connection**, then sign in with your username and password — or scan the pairing QR code from the web app.
+Install the app via [TestFlight](https://testflight.apple.com/join/68bWKBss). When you launch the app, enter your server address (e.g. `http://192.168.1.10:1970`), tap **Check Connection**, then sign in with your username (or e-mail) and password — or scan the pairing QR code from the web app. On servers with e-mail accounts you can also tap **Create Account** to register; the first account on a fresh server becomes its administrator.
 
 ### Building
 
@@ -94,7 +94,7 @@ CI (`.github/workflows/ios.yml`) generates the project, builds, runs the tests, 
 
 ### Server compatibility
 
-The client targets the Swing Music server API (`src/swingmusic/api`). Routes it relies on beyond upstream Swing Music: `/api/lyrics`, `/api/scan`, `/api/drop`, and the `X-Cover-Fallback` header on cover images. Server reachability is checked with `GET /onboarding-data` (the server has no `/api/ping`).
+The client targets the Swing Music server API (`src/swingmusic/api`). Routes it relies on beyond upstream Swing Music: `/api/lyrics`, `/api/scan`, `/api/drop`, `/api/auth/register` and `/api/auth/login` (e-mail accounts), and the `X-Cover-Fallback` header on cover images. Against a server without `/api/auth/*`, e-mail sign-in shows a clear "not supported" message and username sign-in keeps working through `/auth/login`. Server reachability is checked with `GET /onboarding-data` (the server has no `/api/ping`).
 
 ### Thanks to
 

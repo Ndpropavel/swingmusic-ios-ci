@@ -17,6 +17,10 @@ struct ServerConfigView: View {
     @State private var server = API.shared.isServerConfigured ? API.shared.base : ""
     @State private var user = ""
     @State private var pass = ""
+    @State private var email = ""
+    @State private var confirm = ""
+    /// Create Account instead of Sign In (e-mail accounts, `POST /api/auth/register`).
+    @State private var registering = false
     @State private var loading = false
     @State private var error: String?
     @State private var tlsHint = false
@@ -25,10 +29,16 @@ struct ServerConfigView: View {
     @State private var showScanner = false
     @FocusState private var focus: Field?
 
-    private enum Field { case server, user, pass }
+    private enum Field { case server, user, pass, email, confirm }
 
     private var trimmedServer: String { server.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSignIn: Bool { !loading && !trimmedServer.isEmpty && !user.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var canSignIn: Bool {
+        guard !loading, !trimmedServer.isEmpty else { return false }
+        if registering {
+            return !email.trimmingCharacters(in: .whitespaces).isEmpty && !pass.isEmpty
+        }
+        return !user.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     var body: some View {
         NavigationStack {
@@ -103,19 +113,70 @@ struct ServerConfigView: View {
                     Text("The address of your Swing Music server. It listens on port 1970 unless you changed it.")
                 }
 
-                Section("Account") {
-                    TextField(text: $user, prompt: Text("Username")) { Text("Username") }
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focus, equals: .user)
-                        .submitLabel(.next)
-                        .onSubmit { focus = .pass }
-                    SecureField(text: $pass, prompt: Text("Password")) { Text("Password") }
-                        .textContentType(.password)
-                        .focused($focus, equals: .pass)
-                        .submitLabel(.go)
-                        .onSubmit { Task { await go() } }
+                Section {
+                    Picker(selection: $registering) {
+                        Text("Sign In").tag(false)
+                        Text("Create Account").tag(true)
+                    } label: {
+                        Text("Account")
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: registering) { _, nowRegistering in
+                        error = nil
+                        // An e-mail typed on the Sign In tab belongs in the e-mail field.
+                        if nowRegistering, email.isEmpty, user.contains("@") {
+                            email = user.trimmingCharacters(in: .whitespaces)
+                            user = ""
+                        }
+                    }
+
+                    if registering {
+                        TextField(text: $email, prompt: Text(verbatim: "me@example.com")) { Text("E-mail") }
+                            .keyboardType(.emailAddress)
+                            .textContentType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .email)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .user }
+                        TextField(text: $user, prompt: Text("Username (optional)")) { Text("Username") }
+                            .textContentType(.username)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .user)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .pass }
+                        SecureField(text: $pass, prompt: Text("Password")) { Text("Password") }
+                            .textContentType(.newPassword)
+                            .focused($focus, equals: .pass)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .confirm }
+                        SecureField(text: $confirm, prompt: Text("Repeat Password")) { Text("Repeat Password") }
+                            .textContentType(.newPassword)
+                            .focused($focus, equals: .confirm)
+                            .submitLabel(.go)
+                            .onSubmit { Task { await go() } }
+                    } else {
+                        TextField(text: $user, prompt: Text("Username or e-mail")) { Text("Username") }
+                            .textContentType(.username)
+                            .keyboardType(.emailAddress)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .focused($focus, equals: .user)
+                            .submitLabel(.next)
+                            .onSubmit { focus = .pass }
+                        SecureField(text: $pass, prompt: Text("Password")) { Text("Password") }
+                            .textContentType(.password)
+                            .focused($focus, equals: .pass)
+                            .submitLabel(.go)
+                            .onSubmit { Task { await go() } }
+                    }
+                } header: {
+                    Text("Account")
+                } footer: {
+                    if registering {
+                        Text("At least 8 characters. The first account on a new server becomes its administrator.")
+                    }
                 }
 
                 Section {
@@ -127,7 +188,7 @@ struct ServerConfigView: View {
                             if loading {
                                 ProgressView().tint(.white)
                             } else {
-                                Text("Sign In")
+                                (registering ? Text("Create Account") : Text("Sign In"))
                                     .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(.white)
                             }
@@ -144,7 +205,7 @@ struct ServerConfigView: View {
                     .opacity(canSignIn || loading ? 1 : 0.5)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
-                    .accessibilityLabel(Text("Sign In"))
+                    .accessibilityLabel(registering ? Text("Create Account") : Text("Sign In"))
 
                     if let error {
                         HStack(alignment: .top, spacing: 8) {
@@ -256,12 +317,27 @@ struct ServerConfigView: View {
             }
             return
         }
+        if registering, let problem = AccountAuth.validateRegistration(
+            email: email, password: pass, confirm: confirm, username: user) {
+            withAnimation { error = problem.message }
+            return
+        }
         loading = true
         error = nil
         defer { loading = false }
+        let name = user.trimmingCharacters(in: .whitespaces)
         do {
-            try await state.login(server: trimmedServer, user: user.trimmingCharacters(in: .whitespaces), pass: pass)
+            if registering {
+                try await state.register(server: trimmedServer, email: email.trimmingCharacters(in: .whitespaces),
+                                         username: name, pass: pass)
+            } else if name.contains("@") {
+                // E-mail accounts (server: POST /api/auth/login)
+                try await state.loginWithEmail(server: trimmedServer, email: name, pass: pass)
+            } else {
+                try await state.login(server: trimmedServer, user: name, pass: pass)
+            }
             pass = ""
+            confirm = ""
         } catch {
             withAnimation {
                 self.error = error.localizedDescription

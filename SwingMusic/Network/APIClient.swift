@@ -415,6 +415,41 @@ final class API: @unchecked Sendable {
         }
     }
 
+    /// `POST /api/auth/login`: e-mail (the server also accepts a user name there) + password.
+    func loginWithEmail(server: String, email: String, pass: String) async throws {
+        struct B: Encodable { let email, password: String }
+        try await accountRequest(server: server, path: "/api/auth/login", body: B(email: email, password: pass))
+    }
+
+    /// `POST /api/auth/register`: creates the account; the server answers with tokens, so it also signs in.
+    func register(server: String, email: String, username: String, pass: String) async throws {
+        struct B: Encodable { let email, password, username: String }
+        try await accountRequest(server: server, path: "/api/auth/register",
+                                 body: B(email: email, password: pass, username: username))
+    }
+
+    /// The account endpoints answer errors with an `error` code; the raw body is needed to map it,
+    /// so this does not go through `send` (which only keeps the `msg`).
+    private func accountRequest<B: Encodable>(server: String, path: String, body: B) async throws {
+        let (found, _) = try await probeServer(server)
+        base = found
+        var r = URLRequest(url: try makeURL(path))
+        r.httpMethod = "POST"
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONEncoder().encode(body)
+
+        let data: Data
+        let resp: URLResponse
+        do { (data, resp) = try await session.data(for: r) }
+        catch { throw APIError.network(error) }
+        guard let http = resp as? HTTPURLResponse else { throw APIError.network(URLError(.badServerResponse)) }
+        guard (200..<300).contains(http.statusCode) else {
+            Log.error("net", "POST \(path) → \(http.statusCode)")
+            throw APIError.invalidCredentials(AccountAuth.problem(status: http.statusCode, data: data).message)
+        }
+        try store(try decode(data, path: path))
+    }
+
     func loginWithPairingCode(server: String, code: String) async throws {
         let (found, _) = try await probeServer(server)
         base = found
@@ -535,5 +570,98 @@ final class Net: NSObject, URLSessionDelegate {
             return
         }
         completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+}
+
+// MARK: - E-mail accounts
+
+/// Rules and error mapping for the server's e-mail accounts (`/api/auth/register`, `/api/auth/login`).
+/// The checks mirror the server so most mistakes are shown before a request; the server decides.
+enum AccountAuth {
+    static let minPasswordLength = 8
+    static let maxPasswordLength = 256
+
+    enum Problem: Equatable {
+        case invalidEmail
+        case weakPassword
+        case passwordMismatch
+        case reservedUsername
+        case emailTaken
+        case usernameTaken
+        case registrationClosed
+        case invalidCredentials
+        case throttled
+        /// The server predates e-mail accounts.
+        case unsupported
+        case other(String?)
+
+        var message: String {
+            switch self {
+            case .invalidEmail:
+                return String(localized: "account.invalidEmail", defaultValue: "This doesn't look like an e-mail address.")
+            case .weakPassword:
+                return String(localized: "account.weakPassword", defaultValue: "The password must be 8 to 256 characters long.")
+            case .passwordMismatch:
+                return String(localized: "account.passwordMismatch", defaultValue: "The passwords don't match.")
+            case .reservedUsername:
+                return String(localized: "account.reservedUsername", defaultValue: "This user name is reserved.")
+            case .emailTaken:
+                return String(localized: "account.emailTaken", defaultValue: "This e-mail is already registered.")
+            case .usernameTaken:
+                return String(localized: "account.usernameTaken", defaultValue: "This user name is taken.")
+            case .registrationClosed:
+                return String(localized: "account.registrationClosed", defaultValue: "Registration is closed on this server.")
+            case .invalidCredentials:
+                return String(localized: "account.invalidCredentials", defaultValue: "Wrong e-mail or password.")
+            case .throttled:
+                return String(localized: "account.throttled", defaultValue: "Too many attempts. Try again in a few minutes.")
+            case .unsupported:
+                return String(localized: "account.unsupported", defaultValue: "This server doesn't support e-mail accounts yet. Sign in with your user name.")
+            case .other(let message):
+                if let message, !message.isEmpty { return message }
+                return String(localized: "account.failed", defaultValue: "The server refused the request.")
+            }
+        }
+    }
+
+    static func isValidEmail(_ raw: String) -> Bool {
+        let email = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !email.isEmpty, email.count <= 254 else { return false }
+        return email.range(of: #"^[^@\s]+@[^@\s]+\.[^@\s]+$"#, options: .regularExpression) != nil
+    }
+
+    /// The first problem of a registration form, nil when it can be sent.
+    static func validateRegistration(email: String, password: String, confirm: String, username: String) -> Problem? {
+        if !isValidEmail(email) { return .invalidEmail }
+        if password.count < minPasswordLength || password.count > maxPasswordLength { return .weakPassword }
+        if password != confirm { return .passwordMismatch }
+        if username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "guest" { return .reservedUsername }
+        return nil
+    }
+
+    /// Maps a failed answer of `/api/auth/*`. The server always sends an `error` code; an answer
+    /// without one comes from a server that doesn't have these routes (404/405, or 401 from its
+    /// JWT guard).
+    static func problem(status: Int, data: Data) -> Problem {
+        struct Body: Decodable { let msg: String?; let error: String? }
+        let body = try? JSONDecoder().decode(Body.self, from: data)
+        if let code = body?.error {
+            switch code {
+            case "invalid_email": return .invalidEmail
+            case "weak_password": return .weakPassword
+            case "username_reserved": return .reservedUsername
+            case "email_taken": return .emailTaken
+            case "username_taken": return .usernameTaken
+            case "registration_closed": return .registrationClosed
+            case "invalid_credentials": return .invalidCredentials
+            case "throttled": return .throttled
+            default: return .other(body?.msg)
+            }
+        }
+        switch status {
+        case 401, 404, 405: return .unsupported
+        case 429: return .throttled
+        default: return .other(body?.msg)
+        }
     }
 }
