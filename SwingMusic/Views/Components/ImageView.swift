@@ -45,6 +45,63 @@ enum ImageDiskCache {
     static func removeOffline(for url: URL) {
         try? FileManager.default.removeItem(at: offlineDir.appendingPathComponent(key(for: url)))
     }
+
+    /// The browse cache is trimmed to this size (oldest files first) once per launch.
+    static let browseLimitBytes = 300 * 1024 * 1024
+
+    static let trimOnce: Void = {
+        DispatchQueue.global(qos: .utility).async { trimBrowse(to: browseLimitBytes) }
+    }()
+
+    static func trimBrowse(to limit: Int) {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .totalFileAllocatedSizeKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: browseDir, includingPropertiesForKeys: keys) else { return }
+        var entries: [(url: URL, date: Date, size: Int)] = files.compactMap { url in
+            guard let v = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            return (url, v.contentModificationDate ?? .distantPast, v.totalFileAllocatedSize ?? 0)
+        }
+        var total = entries.reduce(0) { $0 + $1.size }
+        guard total > limit else { return }
+        entries.sort { $0.date < $1.date }
+        for e in entries where total > limit {
+            try? FileManager.default.removeItem(at: e.url)
+            total -= e.size
+        }
+    }
+}
+
+/// The server answers a missing cover with a generic image and `X-Cover-Fallback: 1`
+/// (api/imgserver.py, api/covers.py). Such answers are not cached as the album's art: the app shows
+/// its own placeholder (blurhash / album color / note) and asks again later, since the server may
+/// find the cover online in the meantime.
+enum CoverFallback {
+    static let header = "X-Cover-Fallback"
+    /// How long a URL known to have no cover is not asked for again.
+    static let retryAfter: TimeInterval = 600
+
+    static func isFallback(_ response: URLResponse) -> Bool {
+        guard let http = response as? HTTPURLResponse else { return false }
+        return http.value(forHTTPHeaderField: header)?.trimmingCharacters(in: .whitespaces) == "1"
+    }
+
+    private static let lock = NSLock()
+    private static var misses: [String: Date] = [:]
+
+    static func markMissing(_ url: URL, now: Date = Date()) {
+        lock.withLock { misses[url.absoluteString] = now }
+    }
+
+    static func isKnownMissing(_ url: URL, now: Date = Date()) -> Bool {
+        lock.withLock {
+            guard let at = misses[url.absoluteString] else { return false }
+            if now.timeIntervalSince(at) < retryAfter { return true }
+            misses[url.absoluteString] = nil
+            return false
+        }
+    }
+
+    static func forgetAll() { lock.withLock { misses.removeAll() } }
 }
 
 // Decoded images by URL. NSCache lets iOS drop them under memory pressure, which the plain
@@ -182,6 +239,14 @@ struct Img: View {
             return
         }
         loading = img == nil
+        _ = ImageDiskCache.trimOnce
+
+        // Every size of a cover-less album is the server's stand-in: one known miss covers them all.
+        if urls.contains(where: { CoverFallback.isKnownMissing($0) }) {
+            if img == nil, let preview = cached.preview { img = preview }
+            loading = false
+            return
+        }
 
         var token: String? { API.shared.token }
         for url in urls {
@@ -193,6 +258,10 @@ struct Img: View {
                 if !(200...299).contains(code) {
                     print("🖼 img \(code) \(url.absoluteString)")
                     continue
+                }
+                if CoverFallback.isFallback(resp) {
+                    CoverFallback.markMissing(url)
+                    break
                 }
                 guard let ui = await ImageDecoding.decoded(data) else {
                     print("🖼 decode failed \(url.absoluteString) bytes=\(data.count)")
