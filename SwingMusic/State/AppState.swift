@@ -476,90 +476,44 @@ final class AppState {
 
         var parsed: ParsedLyrics?
 
+        // 1) A downloaded track keeps its .lrc next to the audio file.
         let localLyrics = DownloadManager.shared.localLyricsURL(for: track)
-        if FileManager.default.fileExists(atPath: localLyrics.path) {
-            do {
-                let content = try String(contentsOf: localLyrics, encoding: .utf8)
-                print("✨ Sync: Lokale Lyrics geladen.")
-                let parsedLocal = parseLyrics(LyricsResponse(lyrics: .string(content), synced: true, copyright: nil), trackDuration: track.duration, wordByWordForUnsynced: false)
-                if !parsedLocal.lines.isEmpty {
-                    parsed = parsedLocal
-                }
-            } catch {
-                print("❌ Sync: Fehler beim Laden lokaler Lyrics: \(error)")
-            }
+        if FileManager.default.fileExists(atPath: localLyrics.path),
+           let content = try? String(contentsOf: localLyrics, encoding: .utf8) {
+            let parsedLocal = parseLyrics(LyricsResponse(lyrics: .string(content), synced: true, copyright: nil),
+                                          trackDuration: track.duration, wordByWordForUnsynced: false)
+            if !parsedLocal.lines.isEmpty { parsed = parsedLocal }
         }
 
+        // 2) The server: GET /api/lyrics/<trackhash> (.lrc, tags, duplicates, its own provider, cached).
         if parsed == nil {
-            if let wbw = await fetchWBWLyrics(for: track) {
-                parsed = wbw
-            }
-        }
-
-        if parsed == nil {
-            print("🔍 Sync: Starte Lyrics-Abfrage für \(track.title) (Hash: \(track.trackhash))")
-            do {
-                let serverResponse = try await API.shared.lyrics(hash: track.trackhash, path: track.filepath)
-                let serverLyrics = parseLyrics(serverResponse, trackDuration: track.duration, wordByWordForUnsynced: false)
-                if !serverLyrics.lines.isEmpty {
-                    print("✨ Sync: Server-Lyrics erfolgreich geparst (\(serverLyrics.lines.count) Zeilen).")
-                    parsed = serverLyrics
-                } else {
-                    print("⚠️ Sync: Server-Antwort war leer oder konnte nicht geparst werden.")
-                }
-            } catch {
-                print("❌ Sync: Fehler bei der primären /lyrics Abfrage: \(error.localizedDescription)")
-            }
-        }
-
-        if parsed == nil || parsed?.synced == false {
-            print("🔍 Sync: \(parsed == nil ? "Keine Lyrics" : "Nur unsynced Lyrics") gefunden. Versuche Plugin/lrclib Suche...")
-            do {
-                if parsed == nil {
-                     let serverSearchResponse = try await API.shared.fetchLyricsFromServer(
-                        hash: track.trackhash,
-                        title: track.title,
-                        artist: track.artist,
-                        album: track.album,
-                        path: track.filepath
-                    )
-                    let serverSearchLyrics = parseLyrics(serverSearchResponse, trackDuration: track.duration, wordByWordForUnsynced: false)
-                    if !serverSearchLyrics.lines.isEmpty {
-                        parsed = serverSearchLyrics
-                    }
-                }
-
-                if parsed == nil || parsed?.synced == false {
-                    let remote = try await API.shared.fallbackLyrics(
-                        artist: track.artist,
-                        title: track.title,
-                        album: track.album,
-                        duration: track.duration
-                    )
-                    let fallback = parseLyrics(remote, trackDuration: track.duration, wordByWordForUnsynced: false)
-                    if fallback.synced {
-                        print("✨ Sync: lrclib hat SYNCED Lyrics geliefert!")
-                        parsed = fallback
-                    } else if parsed == nil && !fallback.lines.isEmpty {
-                        parsed = fallback
-                    }
-                }
-            } catch {
-                print("❌ Sync: Fehler bei Fallback-Suche: \(error.localizedDescription)")
-            }
+            parsed = await serverLyrics(for: track)
         }
 
         guard !Task.isCancelled, lyricsTrackHash == track.trackhash else { return }
         lyrics = parsed
         loadingLyrics = false
 
+        // 3) Optional, off by default: word timings from Musixmatch.
         await upgradeToWordByWord(for: track, task: musixmatchTask)
     }
 
-    private func wordByWordTask(for track: Track) -> Task<String?, Never>? {
-        guard UserDefaults.standard.object(forKey: "musixmatchWordByWord") as? Bool ?? true else {
-            return nil
+    /// The server's lyrics for a track. Falls back to POST /api/lyrics (file and tags only) when the
+    /// GET route fails, e.g. on a server without it.
+    private func serverLyrics(for track: Track) async -> ParsedLyrics? {
+        do {
+            let response = try await API.shared.serverLyrics(id: track.trackhash)
+            return response.parsed(trackDuration: track.duration)
+        } catch {
+            Log.error("lyrics", "GET /api/lyrics failed for \(track.trackhash): \(error.localizedDescription)")
         }
+        guard let response = try? await API.shared.lyrics(hash: track.trackhash, path: track.filepath) else { return nil }
+        let parsed = parseLyrics(response, trackDuration: track.duration, wordByWordForUnsynced: false)
+        return parsed.lines.isEmpty ? nil : parsed
+    }
+
+    private func wordByWordTask(for track: Track) -> Task<String?, Never>? {
+        guard LyricsSettings.onlineProvidersEnabled else { return nil }
         return Task {
             await MusixmatchLyrics.shared.richsyncLRC(
                 title: track.title,
@@ -668,20 +622,18 @@ final class AppState {
         )
     }
 
+    /// "Search again": the server's lyrics first, then its lyrics plugin search (the server goes
+    /// online, not the app).
     func forceSearchLyrics() async {
         guard let track = player.current else { return }
         loadingLyrics = true
         lyrics = nil
+        defer { loadingLyrics = false }
 
-        print("🔍 Force: Manuelle Server-Suche gestartet für \(track.title)")
-
-        if let wbw = await fetchWBWLyrics(for: track) {
-            self.lyrics = wbw
-            print("✨ Force: Word-by-Word LRC erfolgreich geladen.")
-            loadingLyrics = false
+        if let found = await serverLyrics(for: track) {
+            lyrics = found
             return
         }
-
         do {
             let res = try await API.shared.fetchLyricsFromServer(
                 hash: track.trackhash,
@@ -691,51 +643,10 @@ final class AppState {
                 path: track.filepath
             )
             let parsed = parseLyrics(res, trackDuration: track.duration)
-            if !parsed.lines.isEmpty {
-                self.lyrics = parsed
-                print("✨ Force: Lyrics vom Server gefunden.")
-            } else {
-                let remote = try await API.shared.fallbackLyrics(
-                    artist: track.artist,
-                    title: track.title,
-                    album: track.album,
-                    duration: track.duration
-                )
-                let fallback = parseLyrics(remote, trackDuration: track.duration)
-                self.lyrics = fallback.lines.isEmpty ? nil : fallback
-                print("✨ Force: local fallback genutzt.")
-            }
+            lyrics = parsed.lines.isEmpty ? nil : parsed
         } catch {
-            print("❌ Force: Fehler bei manueller Suche: \(error)")
+            Log.error("lyrics", "Plugin search failed: \(error.localizedDescription)")
         }
-        loadingLyrics = false
-    }
-
-    private func fetchWBWLyrics(for track: Track) async -> ParsedLyrics? {
-        let wbwURL = "\(API.shared.base)/\(track.trackhash).wbw.lrc"
-        guard let url = URL(string: wbwURL) else { return nil }
-
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 5.0
-        req.cachePolicy = .reloadIgnoringLocalCacheData
-        if let token = API.shared.token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-
-        do {
-            let (data, resp) = try await Net.session.data(for: req)
-            if let h = resp as? HTTPURLResponse, h.statusCode == 200 {
-                let ct = h.value(forHTTPHeaderField: "Content-Type") ?? ""
-                if !ct.hasPrefix("audio/") && data.count < 1_000_000 {
-                    if let content = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii), content.contains("[") {
-                        print("✨ Sync: Word-by-Word LRC geladen (\(data.count) bytes)")
-                        let wbw = parseLyrics(LyricsResponse(lyrics: .string(content), synced: true, copyright: nil), trackDuration: track.duration, wordByWordForUnsynced: false)
-                        return wbw.lines.isEmpty ? nil : wbw
-                    }
-                }
-            }
-        } catch {
-            print("❌ Sync: WBW fetch fehlgeschlagen: \(error)")
-        }
-        return nil
     }
 
     private func syncLyric(_ t: Double) {

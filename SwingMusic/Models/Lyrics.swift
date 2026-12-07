@@ -47,11 +47,6 @@ struct ParsedLyrics {
     let copyright: String?
 }
 
-struct LRCLibResponse: Codable {
-    let syncedLyrics: String?
-    let plainLyrics: String?
-}
-
 func parseLyrics(_ response: LyricsResponse, trackDuration: Int? = nil, wordByWordForUnsynced: Bool = false) -> ParsedLyrics {
     guard let content = response.lyrics else {
         print("💡 Parse: Rohdaten sind nil.")

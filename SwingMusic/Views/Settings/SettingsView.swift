@@ -3,7 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppState.self) var state
     @AppStorage("albumArtTapAction") private var albumArtTapAction = "album"
-    @AppStorage("musixmatchWordByWord") private var musixmatchWordByWord = true
+    @AppStorage(LyricsSettings.onlineProvidersKey) private var onlineLyrics = false
     @AppStorage(Net.allowInsecureTLSKey) private var allowInsecureTLS = false
     @AppStorage(ShakeToReport.key) private var shakeToReport = false
 
@@ -107,14 +107,14 @@ struct SettingsView: View {
                     }
                 }
 
-                Toggle(isOn: $musixmatchWordByWord) {
+                Toggle(isOn: $onlineLyrics) {
                     HStack {
                         Image(systemName: "text.word.spacing")
                             .foregroundStyle(.blue)
                             .frame(width: 28)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Word-by-Word Lyrics")
-                            Text("Fetches word timings from Musixmatch when the server has none.")
+                            Text("Online Lyrics Providers")
+                            Text("Lyrics always come from your server. Turn this on to also ask third-party services (Musixmatch, LDDC) for word-by-word timings.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }

@@ -85,21 +85,13 @@ final class AMLLEngine: ObservableObject {
 
     static var lyricsServer: String { lyricsServers.first ?? "" }
 
+    // Swing Music has no /api/lyrics/for: the server's own lyrics come through API.serverLyrics
+    // below. A separate AMLL lyrics server is a third-party source, used only when online lyrics
+    // providers are switched on in Settings.
     static var lyricsServers: [String] {
-        var out: [String] = []
-        // Наш сервер отдаёт лирику сам — через API-клиент, с токеном.
-        // Ставим его первым: он знает про .lrc рядом с файлом, кэш и Яндекс.
-        if let s = UserDefaults.standard.string(forKey: "server"), !s.isEmpty {
-            out.append(s)
-        }
-        if let s = UserDefaults.standard.string(forKey: "lyricsServer"), !s.isEmpty { out.append(s) }
-        if let s = UserDefaults.standard.string(forKey: "server"),
-           var c = URLComponents(string: s), let host = c.host, host != "localhost", host != "127.0.0.1" {
-            c.port = 3000; c.path = ""; c.query = nil
-            if let u = c.string { out.append(u) }
-        }
-        var seen = Set<String>()
-        return out.filter { seen.insert($0).inserted }
+        guard LyricsSettings.onlineProvidersEnabled,
+              let s = UserDefaults.standard.string(forKey: "lyricsServer"), !s.isEmpty else { return [] }
+        return [s]
     }
 
     // Stops any search in flight and forgets the loaded track, for when lyrics aren't on screen.
@@ -139,23 +131,19 @@ final class AMLLEngine: ObservableObject {
 
         // 1) Наш сервер: /api/lyrics/<trackhash> — .lrc рядом с файлом,
         //    кэш и скачивание с Яндекса уже на бэкенде.
+        let duration = track.duration
         let serverTask = Task { () -> ParsedLyrics? in
-            guard let r = try? await API.shared.serverLyrics(id: id), r.isFound else { return nil }
-            let synced = r.synced ?? (r.format == "lrc")
-            let parsed = r.lines.compactMap { line -> LyricLine? in
-                let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { return nil }
-                return LyricLine(time: (line.time ?? 0) / 1000.0, text: text)
-            }
-            guard !parsed.isEmpty else { return nil }
-            return ParsedLyrics(lines: parsed, synced: synced, copyright: "Lyrics by server")
+            guard let r = try? await API.shared.serverLyrics(id: id) else { return nil }
+            return r.parsed(trackDuration: duration)
         }
 
         let info = LDDCLyrics.Track(title: track.title, artists: (track.artists ?? []).map(\.name),
                                     album: track.album, duration: track.duration)
         let inApp = InAppResult()
         let inAppTask = Task {
-            inApp.data = await LDDCLyrics.shared.syllableDoc(for: info)
+            if LyricsSettings.onlineProvidersEnabled {
+                inApp.data = await LDDCLyrics.shared.syllableDoc(for: info)
+            }
             inApp.done = true
             return inApp.data
         }

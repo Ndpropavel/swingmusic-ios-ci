@@ -114,39 +114,18 @@ extension API {
         return try await post("/plugins/lyrics/search", body: B(trackhash: hash, title: title, artist: artist, album: album, filepath: path))
     }
 
-    func fallbackLyrics(artist: String, title: String, album: String, duration: Int?) async throws -> LyricsResponse {
-        var c = URLComponents(string: "https://lrclib.net/api/get")
-        c?.queryItems = [
-            URLQueryItem(name: "artist_name", value: artist),
-            URLQueryItem(name: "track_name", value: title),
-            URLQueryItem(name: "album_name", value: album),
-            URLQueryItem(name: "duration", value: duration.map(String.init))
-        ]
-
-        guard let url = c?.url else { throw APIError.invalidURL }
-        let (data, resp): (Data, URLResponse)
-        do {
-            (data, resp) = try await Net.session.data(from: url)
-        } catch {
-            throw APIError.network(error)
-        }
-
-        if let h = resp as? HTTPURLResponse, h.statusCode >= 400 {
-            throw APIError.server(h.statusCode)
-        }
-
-        let payload = try JSONDecoder().decode(LRCLibResponse.self, from: data)
-        let synced = payload.syncedLyrics?.isEmpty == false
-        let text = synced ? payload.syncedLyrics : payload.plainLyrics
-        return LyricsResponse(lyrics: text.map { .string($0) }, synced: synced, copyright: "Lyrics by LRCLIB")
-    }
-
     func search(_ q: String) async throws -> SearchResult {
         try await get("/search/top", q: ["q": q, "limit": "20"])
     }
 
+    // 404 {"color": ""} just means the album has no extracted color yet.
     func albumColor(_ hash: String) async throws -> String? {
-        (try await get("/colors/album/\(hash)") as ColorResponse).color
+        do {
+            let color = (try await get("/colors/album/\(hash)") as ColorResponse).color
+            return color?.isEmpty == false ? color : nil
+        } catch APIError.server(404, _) {
+            return nil
+        }
     }
 
     func toggleFavorite(hash: String, type: String, add: Bool) async throws {
