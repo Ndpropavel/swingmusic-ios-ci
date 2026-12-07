@@ -610,7 +610,7 @@ final class AudioPlayer: ObservableObject {
 
         let headers = authHeaders()
         let p = streamParams
-        let candidates = API.shared.streamURLs(track.trackhash, filepath: track.filepath, container: p.container, quality: p.quality)
+        let candidates = API.shared.streamURLs(track.trackhash, filepath: track.filepath, quality: p.quality)
         Log.info("play", "▶︎ \(track.title) — quality=\(audioQuality.rawValue) (\(p.container)/\(p.quality)), \(candidates.count) candidates, auth=\(headers["Authorization"] != nil ? "yes" : "NO")")
         logger.info("Trying \(candidates.count) stream candidates for \(track.trackhash, privacy: .public)")
         for (i, url) in candidates.enumerated() {
@@ -842,7 +842,7 @@ final class AudioPlayer: ObservableObject {
             return (AVPlayerItem(url: localURL), nil, [])
         }
         let p = streamParams
-        let candidates = API.shared.streamURLs(track.trackhash, filepath: track.filepath, container: p.container, quality: p.quality)
+        let candidates = API.shared.streamURLs(track.trackhash, filepath: track.filepath, quality: p.quality)
         guard let url = candidates.first else { return nil }
         var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         comps?.scheme = "swingstream"

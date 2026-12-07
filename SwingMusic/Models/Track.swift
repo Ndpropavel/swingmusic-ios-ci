@@ -409,6 +409,7 @@ struct TopResult: Codable, Hashable {
 
 struct AuthResponse: Codable {
     let accesstoken: String?
+    let refreshtoken: String?
     let msg: String?
 }
 

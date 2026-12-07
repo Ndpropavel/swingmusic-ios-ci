@@ -1,21 +1,127 @@
 import Foundation
 
+// MARK: - Errors
+
 enum APIError: Error, LocalizedError {
-    case invalidURL, unauthorized, server(Int), decode(Error), network(Error)
+    /// The configured server address can't be turned into a URL.
+    case invalidURL
+    /// The session is gone (401 after a failed token refresh). The app returns to the login screen.
+    case unauthorized
+    /// Login refused: wrong user name or password, or an expired pairing code.
+    case invalidCredentials(String?)
+    /// HTTP status >= 400 with the server's own `msg`/`error` text when it sent one.
+    case server(Int, message: String? = nil)
+    case decode(Error)
+    case network(Error)
+    /// The address answers over HTTP, but not like a Swing Music server.
+    case notSwingServer
+
     var errorDescription: String? {
         switch self {
-        case .invalidURL: "Invalid URL"
-        case .unauthorized: "Unauthorized"
-        case .server(let c): "Server error \(c)"
-        case .decode(let e): e.localizedDescription
-        case .network(let e): e.localizedDescription
+        case .invalidURL:
+            return String(localized: "error.invalidURL", defaultValue: "The server address is not valid.")
+        case .unauthorized:
+            return String(localized: "error.unauthorized", defaultValue: "Your session has expired. Please sign in again.")
+        case .invalidCredentials(let message):
+            return message ?? String(localized: "error.invalidCredentials", defaultValue: "Wrong user name or password.")
+        case .server(let code, let message):
+            if let message, !message.isEmpty { return message }
+            return Self.describe(status: code)
+        case .decode:
+            return String(localized: "error.decode", defaultValue: "The server sent a response the app could not read.")
+        case .network(let error):
+            return Self.describe(network: error)
+        case .notSwingServer:
+            return String(localized: "error.notSwingServer", defaultValue: "This address answers, but it is not a Swing Music server.")
         }
+    }
+
+    var isUnauthorized: Bool {
+        if case .unauthorized = self { return true }
+        return false
+    }
+
+    static func describe(status: Int) -> String {
+        switch status {
+        case 401, 403:
+            return String(localized: "error.forbidden", defaultValue: "Access denied by the server.")
+        case 404:
+            return String(localized: "error.notFound", defaultValue: "Not found on the server.")
+        case 409:
+            return String(localized: "error.conflict", defaultValue: "It already exists.")
+        case 500...599:
+            return String(localized: "error.serverFailure", defaultValue: "The server failed to handle the request (\(status)).")
+        default:
+            return String(localized: "error.http", defaultValue: "Request failed (\(status)).")
+        }
+    }
+
+    static func describe(network error: Error) -> String {
+        guard let url = error as? URLError else { return error.localizedDescription }
+        switch url.code {
+        case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed:
+            return String(localized: "error.offline", defaultValue: "No network connection.")
+        case .timedOut:
+            return String(localized: "error.timeout", defaultValue: "The server did not respond in time.")
+        case .cannotFindHost, .dnsLookupFailed:
+            return String(localized: "error.unknownHost", defaultValue: "Server not found. Check the address.")
+        case .cannotConnectToHost:
+            return String(localized: "error.cannotConnect", defaultValue: "Cannot connect to the server. Is it running, and is the port right?")
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected:
+            return String(localized: "error.tls", defaultValue: "Secure connection failed: the server's certificate is not trusted.")
+        case .appTransportSecurityRequiresSecureConnection:
+            return String(localized: "error.ats", defaultValue: "This connection is blocked by iOS. Use https://.")
+        case .cancelled:
+            return String(localized: "error.cancelled", defaultValue: "Request cancelled.")
+        default:
+            return url.localizedDescription
+        }
+    }
+
+    /// The `msg` / `error` text Swing Music puts in its error bodies.
+    static func serverMessage(from data: Data) -> String? {
+        struct Body: Decodable { let msg: String?; let error: String? }
+        guard let body = try? JSONDecoder().decode(Body.self, from: data) else { return nil }
+        let text = (body.msg ?? body.error)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text?.isEmpty == false ? text : nil
+    }
+
+    /// flask-jwt-extended answers 422 (not 401) for a malformed or foreign token, with a `{"msg": …}`
+    /// body. Request validation errors (flask-openapi3) are 422 too, but come as a JSON array.
+    static func isAuthFailure(status: Int, body: Data) -> Bool {
+        if status == 401 { return true }
+        guard status == 422,
+              let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let msg = obj["msg"] as? String else { return false }
+        let m = msg.lowercased()
+        return m.contains("token") || m.contains("signature") || m.contains("jwt") || m.contains("header")
     }
 }
 
-final class API {
+// MARK: - Server probe
+
+/// `GET /onboarding-data`: the only JSON route Swing Music serves without a token, so it doubles as
+/// the reachability check (the server has no `/api/ping`).
+struct ServerProbe: Decodable, Equatable {
+    let onboardingComplete: Bool?
+    let adminExists: Bool?
+    let rootDirsSet: Bool?
+    let scanMessage: String?
+}
+
+// MARK: - Client
+
+extension Notification.Name {
+    /// Posted on the main queue when the server rejected the session for good.
+    static let apiDidLoseAuthorization = Notification.Name("API.didLoseAuthorization")
+}
+
+final class API: @unchecked Sendable {
     static let shared = API()
     private let session: URLSession
+    private let lock = NSLock()
+
     private init() {
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 20
@@ -24,54 +130,23 @@ final class API {
         session = Net.makeSession(cfg)
     }
 
+    static let serverKey = "server"
+    static let defaultServer = "http://localhost:1970"
+
     var base: String {
-        get { UserDefaults.standard.string(forKey: "server") ?? "http://localhost:1970" }
-        set { UserDefaults.standard.set(newValue, forKey: "server") }
-    }
-    static let fallbackServers: [String] = []
-
-    func migrateToSwingServerIfNeeded() async -> Bool {
-        guard Self.isHomeLAN(base), base.hasSuffix(":3000"),
-              let s = Self.fallbackServers.first, await ping(s) else { return false }
-        print("🔁 Umstellung auf den Swing-Server: \(s)")
-        base = s
-        return true
+        get { UserDefaults.standard.string(forKey: Self.serverKey) ?? Self.defaultServer }
+        set { UserDefaults.standard.set(newValue, forKey: Self.serverKey) }
     }
 
-    @discardableResult
-    func ensureReachable() async -> Bool {
-        guard Self.isHomeLAN(base) else { return false }
-        if await ping(base) { return false }
-        for s in Self.fallbackServers where s != base {
-            if await ping(s) {
-                print("🔁 Server \(base) nicht erreichbar → \(s)")
-                base = s
-                return true
-            }
-        }
-        return false
-    }
+    var isServerConfigured: Bool { UserDefaults.standard.string(forKey: Self.serverKey) != nil }
 
-    static func isHomeLAN(_ urlString: String) -> Bool {
-        guard let host = URL(string: urlString)?.host?.lowercased() else { return false }
-        if host.hasSuffix(".local") { return true }
-        let o = host.split(separator: ".").compactMap { Int($0) }
-        guard o.count == 4 else { return false }
-        return o[0] == 192 && o[1] == 168 || o[0] == 10 || (o[0] == 172 && (16...31).contains(o[1]))
-    }
-
-    private func ping(_ b: String) async -> Bool {
-        guard let url = URL(string: b) else { return false }
-        var r = URLRequest(url: url)
-        r.timeoutInterval = 4
-        guard let (_, resp) = try? await session.data(for: r) else { return false }
-        return resp is HTTPURLResponse
-    }
+    // MARK: Tokens (Keychain)
 
     var token: String? {
         get {
+            lock.lock(); defer { lock.unlock() }
             if let t = cachedToken { return t }
-            if UserDefaults.standard.string(forKey: "server") == nil {
+            if UserDefaults.standard.string(forKey: Self.serverKey) == nil {
                 Keychain.set(nil, for: "token")
                 return nil
             }
@@ -83,32 +158,46 @@ final class API {
             return cachedToken
         }
         set {
+            lock.lock(); defer { lock.unlock() }
             cachedToken = newValue
             Keychain.set(newValue, for: "token")
             UserDefaults.standard.removeObject(forKey: "token")
         }
     }
     private var cachedToken: String?
+
+    /// Lets the client renew the 30-day access token without asking for the password again.
+    var refreshToken: String? {
+        get { Keychain.get("refreshToken") }
+        set { Keychain.set(newValue, for: "refreshToken") }
+    }
+
     var authed: Bool { token != nil }
+
+    // MARK: Media URLs
 
     func img(_ path: String, size: String = "medium") -> URL? {
         mediaImageURL(kind: "thumbnail", path: path, size: size)
     }
 
+    // The server has /img/artist/<file> (large), /small/ and /medium/.
     func artistImg(_ path: String, size: String = "medium") -> URL? {
-        mediaImageURL(kind: "artist", path: path, size: size)
+        let s = ["small", "medium"].contains(size) ? size : ""
+        return mediaImageURL(kind: "artist", path: path, size: s)
     }
 
+    // The server has /img/mix/small/ and /medium/ only.
     func mixImg(_ path: String, size: String = "medium") -> URL? {
-        mediaImageURL(kind: "mix", path: path, size: size)
+        mediaImageURL(kind: "mix", path: path, size: size == "small" ? "small" : "medium")
     }
 
     // Custom playlist covers are served at one size only.
     func playlistImg(_ path: String) -> URL? {
         mediaImageURL(kind: "playlist", path: path, size: "")
     }
-    func stream(_ hash: String) -> URL? {
-        streamURLs(hash).first
+
+    func stream(_ hash: String, filepath: String) -> URL? {
+        streamURLs(hash, filepath: filepath).first
     }
 
     private static let queryValueAllowed: CharacterSet = {
@@ -117,91 +206,235 @@ final class API {
         return s
     }()
 
-    func streamURLs(_ hash: String, filepath: String = "", container: String = "mp3", quality: String = "original") -> [URL] {
-        var paths: [String] = []
+    static func encodeQueryValue(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? value
+    }
 
-        if !filepath.isEmpty, let enc = filepath.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed) {
-            paths.append("/file/\(hash)/legacy?filepath=\(enc)&container=\(container)&quality=\(quality)")
-            paths.append("/file/\(hash)/legacy?filepath=\(enc)&container=mp3&quality=original")
-            paths.append("/file/\(hash)/legacy?filepath=\(enc)")
+    /// Audio URLs for a track, best first.
+    ///
+    /// `GET /file/<trackhash>?filepath=…&quality=…` supports Range requests (needed for seeking) and, with
+    /// a premium license, MP3 transcoding; `filepath` is a required query parameter. `/legacy` is the
+    /// last resort: it sends the whole file as an attachment, without Range support.
+    func streamURLs(_ hash: String, filepath: String, quality: String = "original") -> [URL] {
+        let fp = Self.encodeQueryValue(filepath)
+        let q = Self.encodeQueryValue(quality)
+        var paths = ["/file/\(hash)?filepath=\(fp)&quality=\(q)"]
+        if quality != "original" {
+            paths.append("/file/\(hash)?filepath=\(fp)&quality=original")
         }
+        paths.append("/file/\(hash)/legacy?filepath=\(fp)")
+        return paths.compactMap { URL(string: base + $0) }
+    }
 
-        paths.append("/file/\(hash)")
-        paths.append("/stream/\(hash)")
-        paths.append("/track/\(hash)")
+    // MARK: Requests
 
-        var seen = Set<String>()
-        let unique = paths.filter { seen.insert($0).inserted }
-        return unique.compactMap { URL(string: base + $0) }
+    func makeURL(_ path: String, query: [String: String] = [:]) throws -> URL {
+        guard var c = URLComponents(string: base + path) else { throw APIError.invalidURL }
+        if !query.isEmpty {
+            c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        }
+        guard let url = c.url, url.scheme != nil, url.host != nil else { throw APIError.invalidURL }
+        return url
     }
 
     func get<T: Decodable>(_ path: String, q: [String: String] = [:]) async throws -> T {
-        var c = URLComponents(string: base + path)!
-        if !q.isEmpty { c.queryItems = q.map { URLQueryItem(name: $0.key, value: $0.value) } }
-        var r = URLRequest(url: c.url!)
-        auth(&r)
-        return try await exec(r)
+        try decode(try await getData(path, q: q), path: path)
     }
 
     func getData(_ path: String, q: [String: String] = [:]) async throws -> Data {
-        var c = URLComponents(string: base + path)!
-        if !q.isEmpty { c.queryItems = q.map { URLQueryItem(name: $0.key, value: $0.value) } }
-        var r = URLRequest(url: c.url!)
-        auth(&r)
-        let (data, resp) = try await session.data(for: r)
-        if let h = resp as? HTTPURLResponse {
-            if h.statusCode == 401 { throw APIError.unauthorized }
-            if h.statusCode >= 400 { throw APIError.server(h.statusCode) }
-        }
-        return data
+        let r = URLRequest(url: try makeURL(path, query: q))
+        return try await send(r).data
     }
 
     func post<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
-        var r = URLRequest(url: URL(string: base + path)!)
+        try decode(try await postData(path, body: body), path: path)
+    }
+
+    func postData<B: Encodable>(_ path: String, body: B, authenticated: Bool = true) async throws -> Data {
+        var r = URLRequest(url: try makeURL(path))
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try JSONEncoder().encode(body)
-        auth(&r)
-        return try await exec(r)
+        return try await send(r, authenticated: authenticated).data
+    }
+
+    private func decode<T: Decodable>(_ data: Data, path: String) throws -> T {
+        do { return try JSONDecoder().decode(T.self, from: data) }
+        catch {
+            Log.error("net", "\(path) — decode \(T.self) failed: \(error)")
+            throw APIError.decode(error)
+        }
+    }
+
+    /// Sends a request with the bearer token. On 401 it refreshes the token once and retries; if that
+    /// fails the session is dropped and `.apiDidLoseAuthorization` is posted.
+    @discardableResult
+    func send(_ request: URLRequest, authenticated: Bool = true, retryAfterRefresh: Bool = true) async throws -> (data: Data, response: HTTPURLResponse) {
+        var r = request
+        let sentToken = authenticated ? token : nil
+        if let sentToken { r.setValue("Bearer \(sentToken)", forHTTPHeaderField: "Authorization") }
+
+        let method = r.httpMethod ?? "GET"
+        let path = r.url.map { $0.path } ?? "?"
+        let start = Date()
+
+        let data: Data
+        let resp: URLResponse
+        do { (data, resp) = try await session.data(for: r) }
+        catch {
+            Log.error("net", "\(method) \(path) — network failure: \(error.localizedDescription)")
+            throw APIError.network(error)
+        }
+        guard let http = resp as? HTTPURLResponse else { throw APIError.network(URLError(.badServerResponse)) }
+
+        let ms = Int(Date().timeIntervalSince(start) * 1000)
+        if http.statusCode >= 400 {
+            Log.error("net", "\(method) \(path) → \(http.statusCode) (\(ms)ms, \(data.count)B)")
+        } else {
+            Log.debug("net", "\(method) \(path) → \(http.statusCode) (\(ms)ms, \(data.count)B)")
+        }
+
+        if authenticated, APIError.isAuthFailure(status: http.statusCode, body: data) {
+            // Only a request that carried a token can prove the token bad.
+            guard sentToken != nil else { throw APIError.unauthorized }
+            if retryAfterRefresh, await refreshAccessToken(rejected: sentToken) {
+                return try await send(request, authenticated: true, retryAfterRefresh: false)
+            }
+            invalidateSession()
+            throw APIError.unauthorized
+        }
+        if http.statusCode >= 400 {
+            throw APIError.server(http.statusCode, message: APIError.serverMessage(from: data))
+        }
+        return (data, http)
+    }
+
+    // MARK: Token refresh
+
+    private var refreshTask: Task<Bool, Never>?
+
+    /// `POST /auth/refresh` with the refresh token as bearer. Concurrent 401s share one refresh.
+    private func refreshAccessToken(rejected: String?) async -> Bool {
+        let task: Task<Bool, Never> = lock.withLock {
+            // Another request already got a fresh token while this one was in flight.
+            if let current = cachedToken, current != rejected { return Task { true } }
+            if let running = refreshTask { return running }
+            let t = Task { [weak self] () -> Bool in
+                guard let self else { return false }
+                return await self.performRefresh()
+            }
+            refreshTask = t
+            return t
+        }
+        let ok = await task.value
+        lock.withLock { refreshTask = nil }
+        return ok
+    }
+
+    private func performRefresh() async -> Bool {
+        guard let refresh = refreshToken, let url = try? makeURL("/auth/refresh") else { return false }
+        var r = URLRequest(url: url)
+        r.httpMethod = "POST"
+        r.setValue("Bearer \(refresh)", forHTTPHeaderField: "Authorization")
+        guard let (data, resp) = try? await session.data(for: r),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let res = try? JSONDecoder().decode(AuthResponse.self, from: data),
+              let access = res.accesstoken else {
+            Log.info("auth", "Token refresh failed")
+            return false
+        }
+        token = access
+        if let newRefresh = res.refreshtoken { refreshToken = newRefresh }
+        Log.info("auth", "Access token refreshed")
+        return true
+    }
+
+    func invalidateSession() {
+        let hadToken = token != nil
+        token = nil
+        refreshToken = nil
+        guard hadToken else { return }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .apiDidLoseAuthorization, object: nil)
+        }
+    }
+
+    // MARK: Server address & login
+
+    /// Finds the address form (http/https) that answers like a Swing Music server.
+    func probeServer(_ raw: String) async throws -> (base: String, info: ServerProbe) {
+        let candidates = serverCandidates(raw)
+        guard !candidates.isEmpty else { throw APIError.invalidURL }
+        var lastError: Error = APIError.invalidURL
+        for candidate in candidates {
+            do {
+                return (candidate, try await probe(candidate))
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
+    private func probe(_ candidate: String) async throws -> ServerProbe {
+        guard let url = URL(string: candidate + "/onboarding-data"), url.host != nil else { throw APIError.invalidURL }
+        var r = URLRequest(url: url)
+        r.timeoutInterval = 6
+        let data: Data
+        let resp: URLResponse
+        do { (data, resp) = try await session.data(for: r) }
+        catch { throw APIError.network(error) }
+        guard let http = resp as? HTTPURLResponse else { throw APIError.notSwingServer }
+        guard http.statusCode == 200 else {
+            if http.statusCode == 404 { throw APIError.notSwingServer }
+            throw APIError.server(http.statusCode, message: APIError.serverMessage(from: data))
+        }
+        guard let info = try? JSONDecoder().decode(ServerProbe.self, from: data),
+              info.onboardingComplete != nil || info.adminExists != nil else {
+            throw APIError.notSwingServer
+        }
+        return info
+    }
+
+    func isReachable() async -> Bool {
+        (try? await probe(base)) != nil
     }
 
     func login(server: String, user: String, pass: String) async throws {
         struct B: Encodable { let username, password: String }
-        var lastError: Error = APIError.invalidURL
-        for candidate in serverCandidates(server) {
-            base = candidate
-            do {
-                let res: AuthResponse = try await post("/auth/login", body: B(username: user, password: pass))
-                guard let t = res.accesstoken else { throw APIError.unauthorized }
-                token = t
-                return
-            } catch APIError.network(let e) {
-                lastError = APIError.network(e)
-            }
+        let (found, _) = try await probeServer(server)
+        base = found
+        do {
+            let data = try await postData("/auth/login", body: B(username: user, password: pass), authenticated: false)
+            try store(try decode(data, path: "/auth/login"))
+        } catch APIError.server(let code, _) where code == 401 || code == 404 {
+            // /auth/login answers 404 "User not found" and 401 for a wrong password.
+            throw APIError.invalidCredentials(code == 404
+                ? String(localized: "error.userNotFound", defaultValue: "No such user on this server.")
+                : String(localized: "error.wrongPassword", defaultValue: "Wrong password."))
         }
-        throw lastError
     }
 
     func loginWithPairingCode(server: String, code: String) async throws {
-        var lastError: Error = APIError.invalidURL
-        for candidate in serverCandidates(server) {
-            base = candidate
-            do {
-                let res: AuthResponse = try await get("/auth/pair", q: ["code": code])
-                guard let t = res.accesstoken else { throw APIError.unauthorized }
-                token = t
-                return
-            } catch APIError.network(let e) {
-                lastError = APIError.network(e)
-            }
+        let (found, _) = try await probeServer(server)
+        base = found
+        do {
+            let data = try await getData("/auth/pair", q: ["code": code])
+            try store(try decode(data, path: "/auth/pair"))
+        } catch APIError.server(400, _) {
+            throw APIError.invalidCredentials(String(localized: "error.pairCode", defaultValue: "This pairing code is invalid or already used."))
         }
-        throw lastError
     }
 
-    func logout() { token = nil }
+    private func store(_ res: AuthResponse) throws {
+        guard let t = res.accesstoken, !t.isEmpty else { throw APIError.invalidCredentials(res.msg) }
+        token = t
+        refreshToken = res.refreshtoken
+    }
 
-    private func auth(_ r: inout URLRequest) {
-        if let t = token { r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+    func logout() {
+        token = nil
+        refreshToken = nil
     }
 
     func normalizedServer(_ raw: String) -> String {
@@ -210,7 +443,8 @@ final class API {
         if !(trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://")) {
             withScheme = Self.defaultScheme(for: trimmed) + "://" + Self.bracketIPv6(trimmed)
         }
-        return withScheme.hasSuffix("/") ? String(withScheme.dropLast()) : withScheme
+        while withScheme.hasSuffix("/") { withScheme.removeLast() }
+        return withScheme
     }
 
     static func defaultScheme(for input: String) -> String {
@@ -232,41 +466,14 @@ final class API {
     }
 
     func serverCandidates(_ raw: String) -> [String] {
-        let first = normalizedServer(raw)
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let first = normalizedServer(raw)
         guard !(trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://")) else { return [first] }
         let other = first.hasPrefix("https://")
             ? "http://" + first.dropFirst("https://".count)
             : "https://" + first.dropFirst("http://".count)
         return [first, String(other)]
-    }
-
-    private func exec<T: Decodable>(_ r: URLRequest) async throws -> T {
-        let method = r.httpMethod ?? "GET"
-        let path = r.url.map { $0.path + ($0.query.map { "?\($0)" } ?? "") } ?? "?"
-        let start = Date()
-
-        let (data, resp): (Data, URLResponse)
-        do { (data, resp) = try await session.data(for: r) }
-        catch {
-            Log.error("net", "\(method) \(path) — network failure: \(error.localizedDescription)")
-            throw APIError.network(error)
-        }
-        let ms = Int(Date().timeIntervalSince(start) * 1000)
-        if let h = resp as? HTTPURLResponse {
-            if h.statusCode >= 400 {
-                Log.error("net", "\(method) \(path) → \(h.statusCode) (\(ms)ms, \(data.count)B)")
-            } else {
-                Log.debug("net", "\(method) \(path) → \(h.statusCode) (\(ms)ms, \(data.count)B)")
-            }
-            if h.statusCode == 401 { throw APIError.unauthorized }
-            if h.statusCode >= 400 { throw APIError.server(h.statusCode) }
-        }
-        do { return try JSONDecoder().decode(T.self, from: data) }
-        catch {
-            Log.error("net", "\(method) \(path) — decode \(T.self) failed: \(error)")
-            throw APIError.decode(error)
-        }
     }
 
     private func mediaImageURL(kind: String, path: String, size: String) -> URL? {

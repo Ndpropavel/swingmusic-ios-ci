@@ -9,16 +9,6 @@ struct SwingMusicApp: App {
     @State private var showOnboarding = OnboardingView.shouldShow()
     @State private var showWelcome = false
 
-    @MainActor
-    private func reloadAfterServerSwitch() async {
-        await state.loadHome()
-        await state.loadHomeSections()
-        await state.loadPlaylists()
-        await state.loadFavorites()
-        await state.loadAlbums(force: true)
-        await state.loadArtists(force: true)
-    }
-
     var body: some Scene {
         WindowGroup {
             Group {
@@ -48,17 +38,7 @@ struct SwingMusicApp: App {
             .preferredColorScheme(state.appearanceMode.colorScheme)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
-                    Task {
-                        if await API.shared.ensureReachable() { await reloadAfterServerSwitch() }
-                        await ScrobbleQueue.shared.flush()
-                    }
-                }
-            }
-            .task {
-                if await API.shared.migrateToSwingServerIfNeeded() {
-                    state.logout()
-                } else if await API.shared.ensureReachable() {
-                    await reloadAfterServerSwitch()
+                    Task { await ScrobbleQueue.shared.flush() }
                 }
             }
             .onShake { if shakeToReport { state.beginBugReport() } }
