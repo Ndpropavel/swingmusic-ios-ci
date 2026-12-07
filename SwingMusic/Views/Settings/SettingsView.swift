@@ -124,6 +124,8 @@ struct SettingsView: View {
 
             }
 
+            LibraryScanSection()
+
             Section(header: Text("Storage")) {
                 HStack {
                     Image(systemName: "arrow.down.circle.fill")
