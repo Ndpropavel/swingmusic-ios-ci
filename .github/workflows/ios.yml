@@ -49,6 +49,29 @@ jobs:
           rm -rf SwingMusic/AppIcon.icon || true
           python3 scripts/make_icon.py SwingMusic/Assets.xcassets/AppIcon.appiconset
           echo "remaining references:"; grep -c 'AppIcon.icon' SwingMusicApp.xcodeproj/project.pbxproj || echo 0
+      - name: Build and run unit tests
+        run: |
+          set -o pipefail
+          DEST="id=${{ steps.sim.outputs.id }}"
+          if [ -z "${{ steps.sim.outputs.id }}" ]; then DEST="platform=iOS Simulator,name=iPhone 16"; fi
+          xcodebuild test \
+            -project "$PROJECT" -scheme "$SCHEME" \
+            -destination "$DEST" \
+            -derivedDataPath build -resultBundlePath "$RUNNER_TEMP/tests.xcresult" \
+            CODE_SIGNING_ALLOWED=NO > /tmp/test.log 2>&1 || {
+              echo '--- errors / failures:'
+              grep -E ': error:|BUILD FAILED|TEST FAILED|✘|failed|recorded an issue' /tmp/test.log | head -80
+              exit 1; }
+          grep -E 'Test run with|Executed [0-9]+ tests|TEST SUCCEEDED' /tmp/test.log | tail -5
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-tests
+          path: |
+            /tmp/test.log
+            ${{ runner.temp }}/tests.xcresult
+          if-no-files-found: ignore
   screens:
     runs-on: macos-latest
     timeout-minutes: 40
