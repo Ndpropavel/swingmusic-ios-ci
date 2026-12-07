@@ -68,14 +68,14 @@ enum LyricsMatcher {
             + matchingCount(a, bi + best, ahi, b, bj + best, bhi)
     }
 
-    private static let tagRE = try! NSRegularExpression(
+    private static let tagRE = NSRegularExpression.safe(
         pattern: #"\(([^()]*)\)|\[([^\[\]]*)\]|<([^<>]*)>|\s-\s(.+)$"#)
 
-    private static let versionRE = try! NSRegularExpression(pattern:
+    private static let versionRE = NSRegularExpression.safe(pattern:
         #"\b(live|remix(ed)?|mix(ed)?|edit(ed)?|inst\.?|instrumental|karaoke|off ?vocal|acoustic|version|ver\.?|"#
         + #"sped ?up|slowed|nightcore|demo|cover|tv ?size|extended|reverb|8d|piano|orchestral|unplugged|session|"#
         + #"a ?cappella|acapella)\b|伴奏|纯音乐|现场"#)
-    private static let neutralRE = try! NSRegularExpression(pattern:
+    private static let neutralRE = NSRegularExpression.safe(pattern:
         #"^(feat\.?|ft\.?|featuring|with|from|prod\.?)\s|\b(remaster(ed)?|explicit|clean|deluxe|bonus|mono|stereo|"#
         + #"album version|single version|original version|original mix)\b|^\d{4}$"#)
 

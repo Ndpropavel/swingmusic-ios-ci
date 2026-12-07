@@ -21,12 +21,12 @@ enum LyricsFormats {
         return Double(words) / Double(filled.count) >= 1.5
     }
 
-    private static let qrcContent = try! NSRegularExpression(
+    private static let qrcContent = NSRegularExpression.safe(
         pattern: #"<Lyric_1 LyricType="1" LyricContent="(.*?)"/>"#, options: [.dotMatchesLineSeparators])
-    private static let lineRE = try! NSRegularExpression(pattern: #"^\[(\d+),(\d+)\](.*)$"#)
-    private static let qrcWordRE = try! NSRegularExpression(
+    private static let lineRE = NSRegularExpression.safe(pattern: #"^\[(\d+),(\d+)\](.*)$"#)
+    private static let qrcWordRE = NSRegularExpression.safe(
         pattern: #"(?:\[\d+,\d+\])?((?:(?!\(\d+,\d+\)).)*)\((\d+),(\d+)\)"#)
-    private static let qrcOnlyStamp = try! NSRegularExpression(pattern: #"^\(\d+,\d+\)$"#)
+    private static let qrcOnlyStamp = NSRegularExpression.safe(pattern: #"^\(\d+,\d+\)$"#)
 
     static func parseQQ(_ text: String) -> [TimedLine] {
         if let m = qrcContent.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
@@ -57,7 +57,7 @@ enum LyricsFormats {
         return out
     }
 
-    private static let krcWordRE = try! NSRegularExpression(
+    private static let krcWordRE = NSRegularExpression.safe(
         pattern: #"(?:\[\d+,\d+\])?<(\d+),(\d+),\d+>((?:.(?!\d+,\d+,\d+>))*)"#)
 
     static func parseKRC(_ krc: String) -> [TimedLine] {
@@ -76,7 +76,7 @@ enum LyricsFormats {
         return out
     }
 
-    private static let yrcWordRE = try! NSRegularExpression(
+    private static let yrcWordRE = NSRegularExpression.safe(
         pattern: #"(?:\[\d+,\d+\])?\((\d+),(\d+),\d+\)((?:.(?!\d+,\d+,\d+\)))*)"#)
 
     static func parseYRC(_ yrc: String) -> [TimedLine] {
@@ -95,7 +95,7 @@ enum LyricsFormats {
         return out
     }
 
-    private static let lrcStamp = try! NSRegularExpression(pattern: #"\[(\d+):(\d+)(?:[.:](\d+))?\]"#)
+    private static let lrcStamp = NSRegularExpression.safe(pattern: #"\[(\d+):(\d+)(?:[.:](\d+))?\]"#)
 
     static func parseLRC(_ lrc: String) -> [TimedLine] {
         var stamped: [(Int, String)] = []

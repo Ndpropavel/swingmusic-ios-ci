@@ -139,16 +139,16 @@ actor LDDCLyrics {
 }
 
 enum LDDCPostProcess {
-    private static let creditRE = try! NSRegularExpression(pattern:
+    private static let creditRE = NSRegularExpression.safe(pattern:
         #"作词|作曲|编曲|制作|混音|监制|著作权|翻译作品|享有本|词\s*[:：]|曲\s*[:：]"#
         + #"|Producer|Produced by|Written|Composed|Lyrics by|Music by|Arranged"#
         + #"|Recorded|Recording|Mixed by|Mastered|Vocals recorded|Engineered"#
         + #"|All Rights Reserved|Used by Permission|administered|Publishing"#
         + #"|©|℗|:／|："#, options: [.caseInsensitive])
-    private static let writerRE = try! NSRegularExpression(pattern:
+    private static let writerRE = NSRegularExpression.safe(pattern:
         #"(?:作词|作曲|作詞|词|曲|Written by|Composed by|Lyrics by|Music by|Songwriter)s?\s*[:：]?\s*(.+)"#,
         options: [.caseInsensitive])
-    private static let nameJunkRE = try! NSRegularExpression(pattern:
+    private static let nameJunkRE = NSRegularExpression.safe(pattern:
         #"著作权|翻译|Publishing|administered|Rights Reserved|Permission|Inc\.|LLC|BMI|ASCAP|©|℗|\d{4}"#,
         options: [.caseInsensitive])
 
