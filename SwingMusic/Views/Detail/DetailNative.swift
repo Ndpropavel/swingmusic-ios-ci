@@ -174,6 +174,8 @@ struct StatsRow: View {
         case "toptrack": "music.note"
         case "topalbum": "square.stack.fill"
         case "completeness": "checkmark.circle.fill"
+        case "rank": "trophy.fill"
+        case "lastplayed": "calendar"
         default: "chart.bar.fill"
         }
     }

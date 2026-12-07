@@ -14,7 +14,7 @@ enum Fixtures {
         DownloadManager.DownloadGroup(id: id, kind: kind, name: id, image: "", trackHashes: hashes)
     }
 
-    // Shaped like GET /artist/<hash>?tracklimit=5&all=true. The compilation reuses the first album's cover.
+    // Shaped like GET /artist/<hash>?limit=5&all=true. The compilation reuses the first album's cover.
     static let artistResponse = Data("""
     {
       "artist": {"artisthash": "a1", "name": "The Beatles", "image": "a1.webp", "trackcount": 3, "albumcount": 3},

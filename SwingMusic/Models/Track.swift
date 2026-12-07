@@ -287,8 +287,31 @@ struct Playlist: Codable, Identifiable, Hashable {
 struct AlbumDetail: Codable {
     let info: Album
     let tracks: [Track]
-    // Same shape as the artist's, minus the top album and plus how complete the album is.
+    // Cards for StatsRow. Older servers sent a `stats` list; current ones send `listening`.
     var stats: [ArtistStat]? = nil
+
+    enum CodingKeys: String, CodingKey { case info, tracks, stats, listening }
+
+    init(info: Album, tracks: [Track], stats: [ArtistStat]? = nil) {
+        self.info = info
+        self.tracks = tracks
+        self.stats = stats
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        info = try c.decode(Album.self, forKey: .info)
+        tracks = (try? c.decode([Track].self, forKey: .tracks)) ?? []
+        stats = (try? c.decode([ArtistStat].self, forKey: .stats))
+            ?? (try? c.decode(ListeningSummary.self, forKey: .listening))?.stats
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(info, forKey: .info)
+        try c.encode(tracks, forKey: .tracks)
+        try c.encodeIfPresent(stats, forKey: .stats)
+    }
 }
 
 struct ArtistStat: Codable, Hashable {
@@ -304,12 +327,13 @@ struct ArtistDetail: Decodable {
     let stats: [ArtistStat]?
     let albumSections: [ArtistAlbumSection]
 
-    enum CodingKeys: String, CodingKey { case artist, tracks, stats, albums }
+    enum CodingKeys: String, CodingKey { case artist, tracks, stats, albums, listening }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         artist = try c.decode(Artist.self, forKey: .artist)
         tracks = (try? c.decode([Track].self, forKey: .tracks)) ?? []
-        stats = try? c.decode([ArtistStat].self, forKey: .stats)
+        stats = (try? c.decode([ArtistStat].self, forKey: .stats))
+            ?? (try? c.decode(ListeningSummary.self, forKey: .listening))?.stats
         albumSections = (try? c.decode(ArtistAlbumGroups.self, forKey: .albums))?.sections ?? []
     }
 }

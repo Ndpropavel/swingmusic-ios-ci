@@ -34,7 +34,8 @@ extension API {
         return try JSONDecoder().decode(Wrapped.self, from: data).tracks
     }
 
-    static let artistQuery = ["tracklimit": "5", "all": "true"]
+    // GET /artist/<hash>: `limit` is the number of top tracks, `all` returns every album section.
+    static let artistQuery = ["limit": "5", "all": "true"]
 
     func artist(_ hash: String) async throws -> ArtistDetail {
         try await get("/artist/\(hash)", q: Self.artistQuery)
@@ -60,7 +61,7 @@ extension API {
         struct RPlaylists: Decodable { let playlists: [Playlist] }
         struct RItems: Decodable { let items: [Playlist] }
 
-        let body = try await API.shared.getData("/playlists")
+        let body = try await getData("/playlists")
         let dec = JSONDecoder()
         if let r = try? dec.decode(RData.self, from: body) { return r.data }
         if let r = try? dec.decode(RPlaylists.self, from: body) { return r.playlists }
@@ -79,26 +80,27 @@ extension API {
         let _: E = try await post("/playlists/\(id)/add", body: B(itemhash: hash))
     }
 
+    // POST /playlists/new answers 201 {"playlist": {...}}, 409 when the name is taken.
     func createPlaylist(_ name: String) async throws -> Playlist {
         struct B: Encodable { let name: String }
-        return try await post("/playlists/new", body: B(name: name))
+        return try Self.decodeCreatedPlaylist(try await postData("/playlists/new", body: B(name: name)))
     }
 
+    static func decodeCreatedPlaylist(_ data: Data) throws -> Playlist {
+        struct Wrapped: Decodable { let playlist: Playlist }
+        do {
+            if let wrapped = try? JSONDecoder().decode(Wrapped.self, from: data) { return wrapped.playlist }
+            return try JSONDecoder().decode(Playlist.self, from: data)
+        } catch {
+            throw APIError.decode(error)
+        }
+    }
+
+    // POST /api/lyrics: the .lrc file / tags / duplicates only, as one LRC string.
+    // Answers 200 {"error": "No lyrics found"} when there are none (lyrics is then nil).
     func lyrics(hash: String, path: String) async throws -> LyricsResponse {
         struct B: Encodable { let trackhash: String; let filepath: String }
-        return try await post("/lyrics", body: B(trackhash: hash, filepath: path))
-    }
-
-    func lyricsRaw(hash: String, path: String) async throws -> Data {
-        struct B: Encodable { let trackhash: String; let filepath: String }
-        var r = URLRequest(url: URL(string: base + "/lyrics")!)
-        r.httpMethod = "POST"
-        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        r.httpBody = try JSONEncoder().encode(B(trackhash: hash, filepath: path))
-        if let t = token { r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
-        let (data, resp) = try await Net.session.data(for: r)
-        if let h = resp as? HTTPURLResponse, h.statusCode >= 400 { throw APIError.server(h.statusCode) }
-        return data
+        return try await post("/api/lyrics", body: B(trackhash: hash, filepath: path))
     }
 
     func fetchLyricsFromServer(hash: String, title: String, artist: String, album: String, path: String) async throws -> LyricsResponse {
@@ -208,13 +210,24 @@ extension API {
     }
 
     func homeData(limit: Int = 12) async throws -> Data {
-        var c = URLComponents(string: base + "/nothome/")!
-        c.queryItems = [URLQueryItem(name: "limit", value: "\(limit)")]
-        var r = URLRequest(url: c.url!)
-        if let t = token { r.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
-        let (data, resp) = try await Net.session.data(for: r)
-        if let h = resp as? HTTPURLResponse, h.statusCode >= 400 { throw APIError.server(h.statusCode) }
-        return data
+        try await getData("/nothome/", q: ["limit": "\(limit)"])
+    }
+
+    // MARK: Library scan
+
+    /// POST /api/scan: starts a background scan. 409 means one is already running, which is fine.
+    @discardableResult
+    func startScan(full: Bool = false) async throws -> ScanStart {
+        struct B: Encodable { let full_scan: Bool }
+        do {
+            return try await post("/api/scan", body: B(full_scan: full))
+        } catch APIError.server(409, _) {
+            return ScanStart(status: "running", force: nil)
+        }
+    }
+
+    func scanStatus() async throws -> ScanStatus {
+        try await get("/api/scan/status")
     }
 
 }

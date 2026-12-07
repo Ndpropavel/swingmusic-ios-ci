@@ -27,15 +27,21 @@ struct AutoMixInfo: Decodable, Equatable {
     }
 }
 
+// Beat/cue analysis for crossfades. The Swing Music server in this repo has no /automix routes
+// (checked against src/swingmusic/api), so requests are off until a server advertises them;
+// crossfades then fall back to plain time-based fades.
 @MainActor
 final class AutoMixStore {
     static let shared = AutoMixStore()
+    /// Flip once the server implements GET /automix/<trackhash> and POST /automix/prepare.
+    static var serverSupportsAutoMix = false
     private var cache: [String: AutoMixInfo] = [:]
     private var inFlight: Set<String> = []
 
     func info(for trackhash: String) -> AutoMixInfo? { cache[trackhash] }
 
     func load(_ trackhash: String) {
+        guard Self.serverSupportsAutoMix else { return }
         guard cache[trackhash] == nil, !inFlight.contains(trackhash), !trackhash.isEmpty else { return }
         inFlight.insert(trackhash)
         Task {
@@ -47,6 +53,7 @@ final class AutoMixStore {
     }
 
     func prepare(_ trackhashes: [String]) {
+        guard Self.serverSupportsAutoMix else { return }
         let missing = trackhashes.filter { cache[$0] == nil && !$0.isEmpty }
         guard !missing.isEmpty else { return }
         struct Body: Encodable { let trackhashes: [String] }
