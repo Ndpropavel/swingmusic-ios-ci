@@ -24,6 +24,8 @@ struct ServerConfigView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var tlsHint = false
+    /// Set when the server answers 403 "banned": the reason to show with the appeal button.
+    @State private var banReason: String?
     @State private var probe: ProbeState = .unknown
     @AppStorage(Net.allowInsecureTLSKey) private var allowInsecureTLS = false
     @State private var showScanner = false
@@ -63,6 +65,20 @@ struct ServerConfigView: View {
                     }
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
+                }
+
+                if let banReason {
+                    Section {
+                        BannedNotice(
+                            reason: banReason,
+                            login: registering ? email : user
+                        ) {
+                            withAnimation { self.banReason = nil }
+                        }
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    }
+                    .transition(.opacity)
                 }
 
                 if let notice = state.authNotice {
@@ -339,6 +355,13 @@ struct ServerConfigView: View {
             pass = ""
             confirm = ""
         } catch {
+            if case APIError.banned(let reason) = error {
+                withAnimation {
+                    self.banReason = reason ?? String(localized: "account.banned", defaultValue: "This account is banned on this server.")
+                    self.error = nil
+                }
+                return
+            }
             withAnimation {
                 self.error = error.localizedDescription
                 if Self.looksLikeTLSFailure(error) { tlsHint = true }

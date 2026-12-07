@@ -9,6 +9,8 @@ enum APIError: Error, LocalizedError {
     case unauthorized
     /// Login refused: wrong user name or password, or an expired pairing code.
     case invalidCredentials(String?)
+    /// The account is banned on this server (login answered 403 "banned").
+    case banned(String?)
     /// HTTP status >= 400 with the server's own `msg`/`error` text when it sent one.
     case server(Int, message: String? = nil)
     case decode(Error)
@@ -24,6 +26,8 @@ enum APIError: Error, LocalizedError {
             return String(localized: "error.unauthorized", defaultValue: "Your session has expired. Please sign in again.")
         case .invalidCredentials(let message):
             return message ?? String(localized: "error.invalidCredentials", defaultValue: "Wrong user name or password.")
+        case .banned(let message):
+            return message ?? String(localized: "account.banned", defaultValue: "This account is banned on this server.")
         case .server(let code, let message):
             if let message, !message.isEmpty { return message }
             return Self.describe(status: code)
@@ -246,8 +250,8 @@ final class API: @unchecked Sendable {
         return try await send(r).data
     }
 
-    func post<T: Decodable, B: Encodable>(_ path: String, body: B) async throws -> T {
-        try decode(try await postData(path, body: body), path: path)
+    func post<T: Decodable, B: Encodable>(_ path: String, body: B, authenticated: Bool = true) async throws -> T {
+        try decode(try await postData(path, body: body, authenticated: authenticated), path: path)
     }
 
     func postData<B: Encodable>(_ path: String, body: B, authenticated: Bool = true) async throws -> Data {
@@ -445,7 +449,9 @@ final class API: @unchecked Sendable {
         guard let http = resp as? HTTPURLResponse else { throw APIError.network(URLError(.badServerResponse)) }
         guard (200..<300).contains(http.statusCode) else {
             Log.error("net", "POST \(path) → \(http.statusCode)")
-            throw APIError.invalidCredentials(AccountAuth.problem(status: http.statusCode, data: data).message)
+            let problem = AccountAuth.problem(status: http.statusCode, data: data)
+            if case .banned = problem { throw APIError.banned(problem.message) }
+            throw APIError.invalidCredentials(problem.message)
         }
         try store(try decode(data, path: path))
     }
@@ -591,6 +597,8 @@ enum AccountAuth {
         case registrationClosed
         case invalidCredentials
         case throttled
+        /// The account is banned; `message` is the server's reason (and, if set, the end date).
+        case banned(String?)
         /// The server predates e-mail accounts.
         case unsupported
         case other(String?)
@@ -615,6 +623,9 @@ enum AccountAuth {
                 return String(localized: "account.invalidCredentials", defaultValue: "Wrong e-mail or password.")
             case .throttled:
                 return String(localized: "account.throttled", defaultValue: "Too many attempts. Try again in a few minutes.")
+            case .banned(let reason):
+                if let reason, !reason.isEmpty { return reason }
+                return String(localized: "account.banned", defaultValue: "This account is banned on this server.")
             case .unsupported:
                 return String(localized: "account.unsupported", defaultValue: "This server doesn't support e-mail accounts yet. Sign in with your user name.")
             case .other(let message):
@@ -655,6 +666,7 @@ enum AccountAuth {
             case "registration_closed": return .registrationClosed
             case "invalid_credentials": return .invalidCredentials
             case "throttled": return .throttled
+            case "banned": return .banned(body?.msg)
             default: return .other(body?.msg)
             }
         }

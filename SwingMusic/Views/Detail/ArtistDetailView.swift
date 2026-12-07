@@ -12,11 +12,27 @@ struct ArtistDetailView: View {
     @State private var fullTracks: Task<[Track]?, Never>?
     // True when the screen shows the copy saved at download time instead of live server data.
     @State private var isOfflineCopy = false
+    @State private var showReport = false
 
     private var hash: String { artist.artisthash }
     private var info: Artist { detail?.artist ?? artist }
 
     var body: some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showReport = true } label: {
+                        Image(systemName: "exclamationmark.bubble")
+                    }
+                    .accessibilityLabel(String(localized: "moderation.report", defaultValue: "Report"))
+                }
+            }
+            .sheet(isPresented: $showReport) {
+                ReportSheet(target: .user(username: info.name))
+            }
+    }
+
+    private var content: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 24) {
                 heroSection

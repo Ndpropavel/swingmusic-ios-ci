@@ -68,6 +68,8 @@ struct TrackRow: View {
     var active: Bool = false
     var showArt: Bool = true
     var onTap: () -> Void
+    /// Set by the "Report" menu item; the parent presents the sheet.
+    @State private var showReport = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -152,6 +154,9 @@ struct TrackRow: View {
                         state.navigationTarget = .folder(Folder(path: parent, name: name.isEmpty ? parent : name))
                     } label: { Label("Go to Folder", systemImage: "folder") }
                 }
+                Button(role: .destructive) { showReport = true } label: {
+                    Label(String(localized: "moderation.report", defaultValue: "Report"), systemImage: "exclamationmark.bubble")
+                }
                 Divider()
                 if DownloadManager.shared.isDownloaded(track) {
                     Button(role: .destructive) { DownloadManager.shared.removeDownload(track) } label: { Label("Remove Download", systemImage: "trash") }
@@ -173,6 +178,9 @@ struct TrackRow: View {
             },
             trailing: favoritePullAction
         )
+        .sheet(isPresented: $showReport) {
+            ReportSheet(target: .track(hash: track.trackhash, title: track.title, artist: track.artist))
+        }
     }
 
     @Environment(AppState.self) var state

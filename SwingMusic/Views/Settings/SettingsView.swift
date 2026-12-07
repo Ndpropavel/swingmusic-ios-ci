@@ -168,6 +168,29 @@ struct SettingsView: View {
                 .tint(.green)
             }
 
+            Section(header: Text("Moderation")) {
+                NavigationLink {
+                    MyComplaintsView()
+                } label: {
+                    HStack {
+                        Image(systemName: "exclamationmark.bubble")
+                            .foregroundStyle(.orange)
+                            .frame(width: 28)
+                        Text("My reports")
+                    }
+                }
+                NavigationLink {
+                    ModerationQueueView()
+                } label: {
+                    HStack {
+                        Image(systemName: "shield.lefthalf.filled")
+                            .foregroundStyle(.red)
+                            .frame(width: 28)
+                        Text("Moderation queue")
+                    }
+                }
+            }
+
             Section(header: Text("Account")) {
                 Button(action: {
                     state.logout()
