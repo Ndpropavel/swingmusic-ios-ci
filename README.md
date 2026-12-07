@@ -28,12 +28,14 @@ Below is a list of the currently implemented features:
 - Listening history synced to your server
 
 **Lyrics**
+- Lyrics from your server (`GET /api/lyrics/<trackhash>`): `.lrc` next to the file, tags, duplicates and the server's own provider, synced or plain
+- Optional (off by default): word-by-word timings from third-party services (Musixmatch, LDDC)
 - Word-by-word synced lyrics with background vocals
-- Lyrics fetched in the app, also when you're away from home
-- Synced line-by-line lyrics as fallback
 - Songwriter credits
 
 **Library**
+- Rescan the library from Settings (`POST /api/scan`, incremental or full)
+- Download by link: paste a SoundCloud / Yandex Music link, follow the server's job track by track (`/api/drop`)
 - Albums, Artists and Playlists view
 - Folders view
 - Favorites
@@ -48,9 +50,13 @@ Below is a list of the currently implemented features:
 - Widgets
 - Live Activity and Lock Screen controls
 - Swipe actions on songs
-- Light and dark theme
+- Light and dark theme (dark by default)
+- VoiceOver labels on the player controls
 
 **Connection**
+- Server address check before signing in (https and http are tried)
+- Tokens in the Keychain; the session is renewed with the refresh token and an expired one returns to the login screen
+- Readable network and login errors (English and Russian)
 - Works with Tailscale and custom domains
 - Self-signed certificates supported
 - Report a problem right from the app
@@ -59,7 +65,36 @@ More features will be implemented in the future.
 
 ### How to use
 
-Install the app via [TestFlight](https://testflight.apple.com/join/68bWKBss). When you launch the app, enter your server address, username and password to log in.
+Install the app via [TestFlight](https://testflight.apple.com/join/68bWKBss). When you launch the app, enter your server address (e.g. `http://192.168.1.10:1970`), tap **Check Connection**, then sign in with your username and password — or scan the pairing QR code from the web app.
+
+### Building
+
+Requirements: macOS with Xcode 26 (iOS 26 SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```sh
+brew install xcodegen
+xcodegen generate                 # SwingMusicApp.xcodeproj from project.yml
+open SwingMusicApp.xcodeproj      # or build from the command line:
+xcodebuild build -project SwingMusicApp.xcodeproj -scheme SwingMusicApp \
+  -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO
+```
+
+`project.yml` is the source of truth: the checked-in `.xcodeproj` may lag behind it, so regenerate after pulling. New Swift files under `SwingMusic/` and `SwingMusicTests/` are picked up automatically.
+
+### Tests
+
+Unit tests (Swift Testing) live in `SwingMusicTests`: JSON shapes of the server's responses, the network layer's error/URL handling, lyrics conversion, the scan and download-by-link flows, the player's interruption/resume rules, cover fallbacks and localization.
+
+```sh
+xcodebuild test -project SwingMusicApp.xcodeproj -scheme SwingMusicApp \
+  -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO
+```
+
+CI (`.github/workflows/ios.yml`) generates the project, builds, runs the tests, captures screenshots and packages an unsigned IPA.
+
+### Server compatibility
+
+The client targets the Swing Music server API (`src/swingmusic/api`). Routes it relies on beyond upstream Swing Music: `/api/lyrics`, `/api/scan`, `/api/drop`, and the `X-Cover-Fallback` header on cover images. Server reachability is checked with `GET /onboarding-data` (the server has no `/api/ping`).
 
 ### Thanks to
 
@@ -68,7 +103,6 @@ Install the app via [TestFlight](https://testflight.apple.com/join/68bWKBss). Wh
 - [Spicy Lyrics](https://github.com/Spikerko/spicy-lyrics)
 - [LDDC](https://github.com/chenmozhijin/LDDC)
 - [LNPopupUI](https://github.com/LeoNatan/LNPopupUI)
-- [LRCLIB](https://lrclib.net)
 - [MusicBrainz](https://musicbrainz.org) & [Wikipedia](https://www.wikipedia.org)
 
 ### License
