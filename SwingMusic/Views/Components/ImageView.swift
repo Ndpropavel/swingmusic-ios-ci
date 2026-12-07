@@ -50,7 +50,7 @@ enum ImageDiskCache {
     static let browseLimitBytes = 300 * 1024 * 1024
 
     static let trimOnce: Void = {
-        DispatchQueue.global(qos: .utility).async { trimBrowse(to: browseLimitBytes) }
+        DispatchQueue.global(qos: .utility).async { ImageDiskCache.trimBrowse(to: ImageDiskCache.browseLimitBytes) }
     }()
 
     static func trimBrowse(to limit: Int) {

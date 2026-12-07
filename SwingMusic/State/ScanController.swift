@@ -17,13 +17,13 @@ final class ScanController {
 
     var isBusy: Bool { phase == .starting || phase == .running }
 
-    @ObservationIgnored private let startScan: (Bool) async throws -> ScanStart
-    @ObservationIgnored private let fetchStatus: () async throws -> ScanStatus
-    @ObservationIgnored private let pollInterval: Duration
+    private let startScan: (Bool) async throws -> ScanStart
+    private let fetchStatus: () async throws -> ScanStatus
+    private let pollInterval: Duration
     /// Polls without ever seeing the scan run before it counts as done (a very fast scan, or a
     /// server that runs it synchronously).
-    @ObservationIgnored private let maxQuietPolls: Int
-    @ObservationIgnored private let maxPolls: Int
+    private let maxQuietPolls: Int
+    private let maxPolls: Int
 
     init(startScan: @escaping (Bool) async throws -> ScanStart = { try await API.shared.startScan(full: $0) },
          fetchStatus: @escaping () async throws -> ScanStatus = { try await API.shared.scanStatus() },

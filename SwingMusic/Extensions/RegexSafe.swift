@@ -9,12 +9,11 @@ extension NSRegularExpression {
         } catch {
             assertionFailure("Invalid regex \(pattern): \(error)")
             Log.error("regex", "Invalid pattern \(pattern): \(error.localizedDescription)")
-            return neverMatching
+            do {
+                return try NSRegularExpression(pattern: "(?!)")
+            } catch {
+                preconditionFailure("The empty negative lookahead always compiles")
+            }
         }
     }
-
-    private static let neverMatching: NSRegularExpression = {
-        // "(?!)" always compiles; the fallback keeps the type non-optional without try!.
-        (try? NSRegularExpression(pattern: "(?!)")) ?? NSRegularExpression()
-    }()
 }
