@@ -182,10 +182,15 @@ final class AMLLEngine: ObservableObject {
             guard !Task.isCancelled, self.loadedID == id else { return }
             // 0) Лирика с нашего сервера — самый точный источник (.lrc/tags/Яндекс).
             if let server = await serverTask.value, !Task.isCancelled, self.loadedID == id {
-                let converted: [AMLLLine] = server.lines.map { line in
-                    let words = [(end: line.time + 4.0, text: line.text)]
+                // Server lines are line-synced, not word-synced: one "word" per line whose end
+                // runs to the next line, so the line stays lit while it is being sung instead of
+                // flickering for 4 s and dimming again.
+                let timed = server.lines.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+                let converted: [AMLLLine] = timed.enumerated().map { i, line in
+                    let next = i + 1 < timed.count ? timed[i + 1].time : line.time + 6.0
+                    let end = max(line.time + 0.5, next)
                     return AMLLLine(
-                        words: words.map { AMLLWord(text: $0.text, start: $0.end - 4.0, end: $0.end) },
+                        words: [AMLLWord(text: line.text, start: line.time, end: end)],
                         bg: [],
                         opposite: false
                     )
