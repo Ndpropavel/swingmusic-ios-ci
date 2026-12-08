@@ -73,8 +73,9 @@ struct ModerationTests {
         #expect(msg == "You are banned")
     }
 
-    @Test func banEntryTerm() throws {
-        let json = #"[{"username":"bob","reason":"spam","until":null,"by":"admin"},{"username":"eve","reason":"x","until":1700000000,"by":"admin"}]"#
+    @Test func banEntryFallsBackToIsoUntil() throws {
+        // Older payloads carried only the ISO string.
+        let json = #"[{"username":"bob","reason":"spam","until":null,"by":"admin"},{"username":"eve","reason":"x","until":"2026-12-20T00:00:00Z","by":"admin"}]"#
         let entries = try JSONDecoder().decode([Moderation.BanEntry].self, from: Data(json.utf8))
         #expect(entries.count == 2)
         #expect(entries[0].isPermanent)
@@ -83,5 +84,22 @@ struct ModerationTests {
 
     @Test func resolveActionsMatchServerVocabulary() {
         #expect(Moderation.ResolveAction.allCases.map(\.rawValue) == ["ban", "unban", "reject", "dismiss"])
+    }
+
+    @Test func pageUsesServerItemsKey() throws {
+        let json = #"{"items":[{"id":1,"status":"open","target_type":"user","target_id":"a","reason":"spam","resolution":null,"resolved_by":null}],"limit":50,"offset":0,"total":1}"#
+        let page = try JSONDecoder().decode(Moderation.Page.self, from: Data(json.utf8))
+        #expect(page.items.count == 1)
+        #expect(page.complaints.count == 1)
+        #expect(page.total == 1)
+    }
+
+    @Test func banEntryReadsUnixEndAndNullUntil() throws {
+        let json = #"[{"id":2,"username":"bob","reason":"spam","by":"admin","permanent":true,"until":null,"until_ts":null,"at":"2026-12-08T06:01:42Z","at_ts":1796709702},{"id":3,"username":"eve","reason":"x","until":"2026-12-20T00:00:00Z","until_ts":1797638400,"by":"admin"}]"#
+        let list = try JSONDecoder().decode([Moderation.BanEntry].self, from: Data(json.utf8))
+        #expect(list.count == 2)
+        #expect(list[0].isPermanent)
+        #expect(list[1].until == 1797638400)
+        #expect(!list[1].isPermanent)
     }
 }

@@ -19,6 +19,9 @@ struct EmptyResponse: Decodable {}
 // status: open | appeal | resolved | rejected
 
 struct Complaint: Decodable, Identifiable, Hashable {
+    /// Empty name for an account that has since been deleted.
+    static let unknownReporter = ""
+
     enum TargetType: String {
         case user, track, playlist, comment
         case appeal = "appeal"
@@ -60,15 +63,16 @@ struct Complaint: Decodable, Identifiable, Hashable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(Int.self, forKey: .id)) ?? 0
-        reporter = (try? c.decode(String.self, forKey: .reporter)) ?? ""
+        reporter = (try? c.decodeIfPresent(String.self, forKey: .reporter)) ?? ""
         targetTypeRaw = (try? c.decode(String.self, forKey: .targetType)) ?? ""
         targetID = (try? c.decode(String.self, forKey: .targetID)) ?? ""
         reason = (try? c.decode(String.self, forKey: .reason)) ?? ""
         details = (try? c.decode(String.self, forKey: .details)) ?? ""
         statusRaw = (try? c.decode(String.self, forKey: .status)) ?? ""
         createdAt = (try? c.decode(Int.self, forKey: .createdAt)) ?? 0
-        resolution = (try? c.decode(String.self, forKey: .resolution)) ?? ""
-        resolvedBy = (try? c.decode(String.self, forKey: .resolvedBy)) ?? ""
+        // The server sends null for an unresolved complaint and for a deleted reporter.
+        resolution = (try? c.decodeIfPresent(String.self, forKey: .resolution)) ?? ""
+        resolvedBy = (try? c.decodeIfPresent(String.self, forKey: .resolvedBy)) ?? ""
     }
 }
 
@@ -76,9 +80,23 @@ struct Complaint: Decodable, Identifiable, Hashable {
 enum Moderation {
     static let appealReason = "appeal"
 
+    /// The server pages complaints as {"items": [...], "limit", "offset", "total"}.
     struct Page: Decodable {
-        var complaints: [Complaint] = []
+        var items: [Complaint] = []
         var total: Int = 0
+
+        enum CodingKeys: String, CodingKey { case items, total }
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            items = (try? c.decode([Complaint].self, forKey: .items)) ?? []
+            total = (try? c.decode(Int.self, forKey: .total)) ?? items.count
+        }
+
+        /// Kept for the views, which read `complaints`.
+        var complaints: [Complaint] { items }
     }
 
     /// Complaint reasons the server accepts (REASONS in moderation.py).
@@ -140,14 +158,45 @@ enum Moderation {
         )
     }
 
+    /// One entry of GET /api/admin/users/bans: the ban record plus the account.
     struct BanEntry: Decodable, Identifiable, Hashable {
         let username: String
         let reason: String
+        /// Unix seconds; nil = permanent.
         let until: Int?
         let by: String
 
         var id: String { username }
         var isPermanent: Bool { until == nil }
+
+        enum CodingKeys: String, CodingKey {
+            case id, username, reason, by, until, untilTs = "until_ts"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            // The server keys the entry by account ({"user": {...}}) and gives both an
+            // ISO string and a unix number for the end of the ban.
+            username = (try? c.decodeIfPresent(String.self, forKey: .username)) ?? ""
+            reason = (try? c.decodeIfPresent(String.self, forKey: .reason)) ?? ""
+            by = (try? c.decodeIfPresent(String.self, forKey: .by)) ?? ""
+            if let ts = try? c.decodeIfPresent(Int.self, forKey: .untilTs) {
+                until = ts
+            } else {
+                // Older payloads only had the ISO string.
+                let text = (try? c.decodeIfPresent(String.self, forKey: .until)) ?? ""
+                until = Self.parseISO(text)
+            }
+        }
+
+        private static func parseISO(_ text: String) -> Int? {
+            guard !text.isEmpty else { return nil }
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let d = f.date(from: text) { return Int(d.timeIntervalSince1970) }
+            f.formatOptions = [.withInternetDateTime]
+            return f.date(from: text).map { Int($0.timeIntervalSince1970) }
+        }
     }
 
     /// Admin: list of active bans.
